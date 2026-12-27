@@ -1,6 +1,6 @@
 -- Independently styled, resizable companion. The native meter is not modified.
 local addonName, addon = ...
-local ROW_HEIGHT, BASE_HEIGHT, EMPTY_HEIGHT = 25, 108, 130
+local ROW_HEIGHT, OVERVIEW_ROW_HEIGHT, BASE_HEIGHT, EMPTY_HEIGHT = 25, 35, 108, 140
 local GAP, SCROLL_WIDTH = 12, 16
 
 local function SetColor(texture, color)
@@ -37,7 +37,7 @@ local function SetClassIcon(icon, row)
     return false
 end
 
-function addon.CreateWindow(saved, onClose)
+function addon.CreateWindow(saved, onClose, onViewChanged, onInspect)
     local frame = CreateFrame("Frame", nil, UIParent)
     frame:SetSize(saved.width, EMPTY_HEIGHT)
     frame:SetFrameStrata("MEDIUM")
@@ -52,17 +52,17 @@ function addon.CreateWindow(saved, onClose)
 
     local background = frame:CreateTexture(nil, "BACKGROUND")
     background:SetAllPoints()
-    background:SetColorTexture(0.055, 0.08, 0.10, 0.94)
+    background:SetColorTexture(0.055, 0.047, 0.038, 0.92)
     local stripe = frame:CreateTexture(nil, "ARTWORK")
     stripe:SetPoint("TOPLEFT")
     stripe:SetPoint("TOPRIGHT")
     stripe:SetHeight(3)
-    stripe:SetColorTexture(0.22, 0.73, 0.69, 1)
+    stripe:SetColorTexture(0.57, 0.45, 0.24, 0.95)
 
-    local title = MakeLabel(frame, "GameFontNormal", saved.width - 54)
+    local title = MakeLabel(frame, "GameFontNormal", saved.width - 142)
     title:SetPoint("TOPLEFT", GAP, -10)
     title:SetText("Threat Meter")
-    title:SetTextColor(0.86, 0.95, 0.94)
+    title:SetTextColor(0.95, 0.80, 0.44)
     local close = CreateFrame("Button", nil, frame)
     close:SetSize(22, 22)
     close:SetPoint("TOPRIGHT", -7, -6)
@@ -71,12 +71,28 @@ function addon.CreateWindow(saved, onClose)
     closeText:SetText("×")
     close:SetScript("OnClick", onClose)
 
+    -- Compact mode controls in the title bar; only one panel exists.
+    local function ModeButton(label, right, mode)
+        local button = CreateFrame("Button", nil, frame)
+        button:SetSize(48, 20)
+        button:SetPoint("TOPRIGHT", right, -6)
+        local shade = button:CreateTexture(nil, "BACKGROUND")
+        shade:SetAllPoints()
+        local text = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        text:SetAllPoints()
+        text:SetText(label)
+        button:SetScript("OnClick", function() onViewChanged(mode) end)
+        return {button = button, shade = shade, text = text}
+    end
+    local single = ModeButton("Single", -81, addon.View.Single)
+    local multi = ModeButton("Multi", -31, addon.View.Multi)
+
     local enemy = MakeLabel(frame, "GameFontHighlightSmall", saved.width - 24)
     enemy:SetPoint("TOPLEFT", GAP, -30)
     enemy:SetTextColor(0.77, 0.82, 0.87)
     local holder = MakeLabel(frame, "GameFontHighlightSmall", saved.width - 24)
     holder:SetPoint("TOPLEFT", GAP, -46)
-    holder:SetTextColor(0.37, 0.84, 0.76)
+    holder:SetTextColor(0.78, 0.66, 0.43)
     local nameHeader = MakeLabel(frame, "GameFontNormalSmall", saved.width - 100)
     nameHeader:SetPoint("TOPLEFT", GAP, -67)
     nameHeader:SetText("Threat ranking")
@@ -90,15 +106,16 @@ function addon.CreateWindow(saved, onClose)
     empty:SetTextColor(0.75, 0.80, 0.84)
 
     local rows = {}
+    local scrollAction
     local function EnsureRows(count)
         -- Allocate only enough row widgets for the viewport; reuse on scroll.
         for index = #rows + 1, count do
-            local line = CreateFrame("Frame", nil, frame)
+            local line = CreateFrame("Button", nil, frame)
             line:SetSize(saved.width - 24, ROW_HEIGHT - 3)
             line:SetPoint("TOPLEFT", GAP, -83 - (index - 1) * ROW_HEIGHT)
             local track = line:CreateTexture(nil, "BACKGROUND")
             track:SetAllPoints()
-            track:SetColorTexture(0.13, 0.17, 0.20, 1)
+            track:SetColorTexture(0.13, 0.115, 0.09, 0.96)
             local fill = line:CreateTexture(nil, "ARTWORK")
             fill:SetPoint("TOPLEFT")
             fill:SetPoint("BOTTOMLEFT")
@@ -107,10 +124,28 @@ function addon.CreateWindow(saved, onClose)
             icon:SetSize(16, 16)
             icon:SetPoint("LEFT", 5, 0)
             local member = MakeLabel(line, "GameFontHighlightSmall", saved.width - 116)
+            local sub = MakeLabel(line, "GameFontHighlightSmall", saved.width - 116)
+            sub:SetTextColor(0.80, 0.74, 0.60)
+            sub:Hide()
             local percent = MakeLabel(line, "GameFontHighlightSmall", 76)
             percent:SetPoint("RIGHT", -6, 0)
             percent:SetJustifyH("RIGHT")
-            rows[index] = { frame = line, fill = fill, icon = icon, member = member, percent = percent }
+            local view = { frame = line, fill = fill, icon = icon, member = member, sub = sub, percent = percent }
+            rows[index] = view
+            line:SetScript("OnMouseDown", function()
+                view.pressedKey = view.key
+            end)
+            line:SetScript("OnClick", function()
+                local pressed = view.pressedKey
+                view.pressedKey = nil
+                -- Risk sorting can move rows during a click. Ignore that
+                -- click rather than inspecting a different visible enemy.
+                if view.key and (not pressed or pressed == view.key) then onInspect(view.key) end
+            end)
+            line:SetScript("OnMouseWheel", function(_, delta)
+                if view.key and scrollAction then scrollAction(delta) end
+            end)
+            line:EnableMouse(false)
             line:Hide()
         end
     end
@@ -137,10 +172,10 @@ function addon.CreateWindow(saved, onClose)
     rail:SetPoint("TOP")
     rail:SetPoint("BOTTOM")
     rail:SetWidth(4)
-    rail:SetColorTexture(0.14, 0.20, 0.23, 1)
+    rail:SetColorTexture(0.20, 0.17, 0.12, 1)
     local thumb = scroll:CreateTexture(nil, "ARTWORK")
     thumb:SetSize(10, 18)
-    thumb:SetColorTexture(0.37, 0.60, 0.61, 1)
+    thumb:SetColorTexture(0.63, 0.49, 0.26, 1)
     scroll:SetThumbTexture(thumb)
     scroll:Hide()
 
@@ -222,16 +257,28 @@ function addon.CreateWindow(saved, onClose)
         if nextSnapshot then snapshot = nextSnapshot end
         if not snapshot then rendering = false return end
         local width, capacity = saved.width, saved.visibleRows
+        local rowHeight = snapshot.multi and OVERVIEW_ROW_HEIGHT or ROW_HEIGHT
+        -- Preserve the saved row preference but shrink the viewport on
+        -- small UI scale/screen combinations so every admitted row is
+        -- reachable by scrolling rather than clipped below the screen.
+        local screenRows = math.max(1, math.min(addon.MaxRows,
+            math.floor((UIParent:GetHeight() - BASE_HEIGHT - 8) / rowHeight)))
+        local minimumRows = math.min(addon.MinRows, screenRows)
+        capacity = math.min(capacity, screenRows)
+        if not sizing then
+            self:SetResizeBounds(addon.MinWidth, BASE_HEIGHT + minimumRows * rowHeight,
+                addon.MaxWidth, BASE_HEIGHT + screenRows * rowHeight)
+        end
         if sizing then
             width = math.max(addon.MinWidth, math.min(addon.MaxWidth, self:GetWidth()))
-            capacity = math.max(addon.MinRows, math.min(addon.MaxRows,
-                math.floor((self:GetHeight() - BASE_HEIGHT) / ROW_HEIGHT + 0.5)))
+            capacity = math.max(minimumRows, math.min(screenRows,
+                math.floor((self:GetHeight() - BASE_HEIGHT) / rowHeight + 0.5)))
         end
         local visible
         visible, offset, maximum = addon.VisibleRows(snapshot, capacity, offset)
         local hasRows, overflow = #visible > 0, maximum > 0
         local rowWidth = width - 2 * GAP - (overflow and SCROLL_WIDTH or 0)
-        title:SetWidth(width - 54)
+        title:SetWidth(width - 142)
         enemy:SetWidth(width - 24)
         holder:SetWidth(width - 24)
         nameHeader:SetWidth(width - 100)
@@ -240,13 +287,27 @@ function addon.CreateWindow(saved, onClose)
         percentHeader:ClearAllPoints()
         percentHeader:SetPoint("TOPRIGHT", -GAP - (overflow and SCROLL_WIDTH or 0), -67)
 
-        title:SetText(snapshot.sourceName and ("Threat Meter · " .. snapshot.sourceName) or "Threat Meter")
-        local source = snapshot.sourceLabel or "Target"
-        enemy:SetText(source .. ": " .. (snapshot.enemyName or "No enemy"))
-        if snapshot.multipleHolders then
-            holder:SetText("Aggro: multiple reported")
+        title:SetText("Threat Meter")
+        single.shade:SetColorTexture(0.32, 0.25, 0.13, saved.viewMode == addon.View.Single and 1 or 0.35)
+        multi.shade:SetColorTexture(0.32, 0.25, 0.13, saved.viewMode == addon.View.Multi and 1 or 0.35)
+        multi.text:SetText(snapshot.inspected and "Back" or "Multi")
+        if snapshot.multi then
+            local control = snapshot.overviewRole == addon.OverviewRole.Tank
+            enemy:SetText(control and "Multiple targets · Tank control" or "Multiple targets · Personal threat")
+            holder:SetText(snapshot.notice or "Click an enemy to inspect")
+            nameHeader:SetText("Enemy / aggro holder")
+            percentHeader:SetText(control and "Control" or "To pull")
         else
-            holder:SetText(snapshot.aggroHolder and ("Aggro: " .. snapshot.aggroHolder) or "Aggro: unknown")
+            local source = snapshot.sourceLabel or "Target"
+            if snapshot.sourceName then source = source .. " (" .. snapshot.sourceName .. ")" end
+            enemy:SetText(source .. ": " .. (snapshot.enemyName or "No enemy"))
+            if snapshot.multipleHolders then
+                holder:SetText("Aggro: multiple reported")
+            else
+                holder:SetText(snapshot.aggroHolder and ("Aggro: " .. snapshot.aggroHolder) or "Aggro: unknown")
+            end
+            nameHeader:SetText("Threat ranking")
+            percentHeader:SetText("To pull")
         end
         if hasRows then
             nameHeader:Show()
@@ -263,31 +324,61 @@ function addon.CreateWindow(saved, onClose)
         for index, view in ipairs(rows) do
             local row = visible[index]
             if row then
-                view.frame:SetWidth(rowWidth)
-                local hasIcon = SetClassIcon(view.icon, row)
-                local inset = hasIcon and 25 or 6
+                view.frame:SetSize(rowWidth, rowHeight - 3)
+                view.frame:ClearAllPoints()
+                view.frame:SetPoint("TOPLEFT", GAP, -83 - (index - 1) * rowHeight)
+                local text, level, color
                 view.member:ClearAllPoints()
-                view.member:SetPoint("LEFT", inset, 0)
-                view.member:SetWidth(rowWidth - inset - 82)
-                view.member:SetText(tostring(row.rank) .. ". " .. row.name)
                 view.member:SetTextColor(0.94, 0.95, 0.96)
-                if row.isPlayer then view.member:SetTextColor(0.52, 0.94, 0.92) end
-                local level = addon.WarningLevel(row, saved)
-                local text = addon.FormatPullPercent(row)
-                if level == "danger" then text = text .. " !!" end
-                if level == "warning" then text = text .. " !" end
+                if snapshot.multi then
+                    view.key = row.key
+                    view.frame:EnableMouse(true)
+                    view.frame:EnableMouseWheel(true)
+                    view.icon:Hide()
+                    view.member:SetPoint("TOPLEFT", 6, -2)
+                    view.member:SetWidth(rowWidth - 86)
+                    view.member:SetText(row.name)
+                    view.sub:ClearAllPoints()
+                    view.sub:SetPoint("BOTTOMLEFT", 6, 2)
+                    view.sub:SetWidth(rowWidth - 86)
+                    local aggro = row.holder and ("Aggro: " .. row.holder) or "Aggro: unknown"
+                    if not row.inspectable then aggro = aggro .. " · ID unavailable" end
+                    view.sub:SetText(aggro)
+                    view.sub:Show()
+                    text, level = row.display, row.level
+                    color = level == "danger" and {0.50, 0.15, 0.12, 0.95}
+                        or level == "warning" and {0.51, 0.32, 0.12, 0.95}
+                        or level == "holding" and {0.16, 0.35, 0.23, 0.95}
+                        or {0.32, 0.27, 0.15, 0.95}
+                else
+                    view.key = nil
+                    view.frame:EnableMouse(false)
+                    view.frame:EnableMouseWheel(false)
+                    view.sub:Hide()
+                    local hasIcon = SetClassIcon(view.icon, row)
+                    local inset = hasIcon and 25 or 6
+                    view.member:SetPoint("LEFT", inset, 0)
+                    view.member:SetWidth(rowWidth - inset - 82)
+                    view.member:SetText(tostring(row.rank) .. ". " .. row.name)
+                    if row.isPlayer then view.member:SetTextColor(0.52, 0.94, 0.92) end
+                    level = addon.WarningLevel(row, saved)
+                    text = addon.FormatPullPercent(row)
+                    if level == "danger" then text = text .. " !!" end
+                    if level == "warning" then text = text .. " !" end
+                    color = ClassColor(row)
+                end
                 view.percent:SetText(text)
                 view.percent:SetTextColor(0.94, 0.95, 0.96)
-                if level == "aggro" then
+                if level == "aggro" or level == "holding" then
                     view.percent:SetTextColor(0.45, 1, 0.68)
-                    if not row.isPlayer then view.member:SetTextColor(0.45, 1, 0.68) end
+                    if not snapshot.multi and not row.isPlayer then view.member:SetTextColor(0.45, 1, 0.68) end
                 elseif level == "danger" then
                     view.percent:SetTextColor(1, 0.35, 0.30)
                 elseif level == "warning" then
                     view.percent:SetTextColor(1, 0.76, 0.33)
                 end
-                SetColor(view.fill, ClassColor(row))
-                if row.barFraction > 0 then
+                SetColor(view.fill, color)
+                if row.barFraction and row.barFraction > 0 then
                     view.fill:SetWidth(rowWidth * math.min(1, row.barFraction))
                     view.fill:Show()
                 else
@@ -295,12 +386,13 @@ function addon.CreateWindow(saved, onClose)
                 end
                 view.frame:Show()
             else
+                view.key = nil
                 view.frame:Hide()
             end
         end
 
         if overflow then
-            scroll:SetHeight(math.max(18, #visible * ROW_HEIGHT - 3))
+            scroll:SetHeight(math.max(18, #visible * rowHeight - 3))
             scroll:SetMinMaxValues(0, maximum)
             scroll:SetValue(offset)
             scroll:Show()
@@ -308,19 +400,24 @@ function addon.CreateWindow(saved, onClose)
             scroll:Hide()
         end
         if hasRows then
-            local count = tostring(snapshot.total or #snapshot.rows) .. " readable"
-            if snapshot.restrictedCount > 0 or snapshot.unavailableCount > 0 then
-                count = count .. " · partial data"
-            end
-            if not snapshot.ownRow and snapshot.restrictedCount == 0 and snapshot.unavailableCount == 0 then
-                count = count .. " · you: —"
+            local count = tostring(snapshot.total or #snapshot.rows) .. (snapshot.multi and " enemies" or " readable")
+            if snapshot.multi then
+                if snapshot.partialCount > 0 or snapshot.ambiguous > 0 then count = count .. " · partial" end
+                if snapshot.limited > 0 then count = count .. " · capped" end
+            else
+                if snapshot.restrictedCount > 0 or snapshot.unavailableCount > 0 then
+                    count = count .. " · partial data"
+                end
+                if not snapshot.ownRow and snapshot.restrictedCount == 0 and snapshot.unavailableCount == 0 then
+                    count = count .. " · you: —"
+                end
             end
             footer:SetText(count)
         else
             footer:SetText("")
         end
         if not sizing then
-            self:SetSize(width, hasRows and (BASE_HEIGHT + #visible * ROW_HEIGHT) or EMPTY_HEIGHT)
+            self:SetSize(width, hasRows and (BASE_HEIGHT + #visible * rowHeight) or EMPTY_HEIGHT)
         end
         rendering = false
         self:RefreshDock()
@@ -331,7 +428,8 @@ function addon.CreateWindow(saved, onClose)
         offset = math.max(0, math.min(maximum, math.floor(value + 0.5)))
         frame:Render()
     end
-    frame:SetScript("OnMouseWheel", function(_, delta) ScrollTo(offset - delta) end)
+    scrollAction = function(delta) ScrollTo(offset - delta) end
+    frame:SetScript("OnMouseWheel", function(_, delta) scrollAction(delta) end)
     scroll:SetScript("OnValueChanged", function(_, value) ScrollTo(value) end)
 
     resize:SetScript("OnMouseDown", function(_, button)
@@ -344,7 +442,7 @@ function addon.CreateWindow(saved, onClose)
         frame:StopMovingOrSizing()
         saved.width = math.max(addon.MinWidth, math.min(addon.MaxWidth, math.floor(frame:GetWidth() + 0.5)))
         saved.visibleRows = math.max(addon.MinRows, math.min(addon.MaxRows,
-            math.floor((frame:GetHeight() - BASE_HEIGHT) / ROW_HEIGHT + 0.5)))
+            math.floor((frame:GetHeight() - BASE_HEIGHT) / (snapshot and snapshot.multi and OVERVIEW_ROW_HEIGHT or ROW_HEIGHT) + 0.5)))
         sizing = false
         frame:Render()
         if not saved.dockIndex then SaveFloatingPosition() end

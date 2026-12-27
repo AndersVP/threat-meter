@@ -1,6 +1,6 @@
 # Threat Meter — Production Plan
 
-Version: 0.1.2-dev
+Version: 0.2.0-dev
 
 ## M0 — first playable
 - [x] Research Forever native threat API, including restricted values.
@@ -40,5 +40,14 @@ Version: 0.1.2-dev
 - [ ] Verify warning controls and visual markers at extreme threshold values; check native settings, relog and menu behavior.
 - [ ] Verify all prior v0.1.1 acceptance gates. Neither development stage has been accepted in-game.
 
-## M4 — potential v0.2.0
-Investigate multi-target threat and role-specific display only after live validation and owner approval. Do not infer threat from unavailable APIs. Choose license and obtain release approval before publishing a stable release.
+## M4 — v0.2.0-dev multi-target overview (owner-approved development preview)
+- [x] Verify documented Forever nameplate API, event lifecycle and native threat state flags.
+- [x] Same native menu/docked or floating panel with Single/Multi controls, muted gold/charcoal art direction and original layout.
+- [x] Discover up to 40 distinct admissible visible/targeted enemies; safe identity checks, cap and partial indications.
+- [x] Personal/tank-control priority, explicit confirmation of holder, lightweight at-most-two state requests per enemy; full ranking only on inspection.
+- [x] Test same-named enemies, ambiguous/restricted aliases, caps, partial states, prioritization, token reuse/disappearance, click without target changes, scroll, settings, docking and hidden collection using Lua mocks.
+- [ ] Live verification on Forever: visible hostile nameplates, group/focus targets, actual availability in dungeons and raids, identity restriction fallback, no duplicated enemy rows, stable inspection, UI appearance and performance at multiple UI scales.
+- [ ] Live acceptance of all prior development milestones.
+
+## M5 — release readiness
+No more planned feature integrations. Verify and polish the live client, choose license and obtain owner approval before merging/publishing a stable release.

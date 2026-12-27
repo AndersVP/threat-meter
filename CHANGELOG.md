@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0-dev
+- Adds optional multi-target overview through the existing native dropdown and Single/Multi controls in the same dockable panel.
+- Discovers up to 40 distinct admissible enemies from public visible nameplates and readable target aliases; no protected identities or reconstructed data.
+- Personal/healer-DPS and tank-control ordering; inspect the full readable raid ranking of one enemy without changing target. Unknown or invalidated identities degrade safely.
+- Original dark translucent/gold-accented panel with native fonts and class colors; one scrollable/resizable viewport.
+- Existing saves gain Single view and personal priority defaults. Expanded Lua mock tests pass; live client verification remains pending.
+
 ## 0.1.2-dev
 - Target, focus, and assigned tank tracking; explicit disambiguation and unavailable-source messages without silent fallback or target changes.
 - Native options for pet rows and configurable visual warning/danger percentages; slash command fallback.

@@ -1,6 +1,7 @@
 -- Run from project root: lua tests/test_threat_meter.lua
 local addon = {}
 assert(loadfile("ThreatMeter/Core.lua"))("ThreatMeter", addon)
+assert(loadfile("ThreatMeter/Multi.lua"))("ThreatMeter", addon)
 assert(loadfile("ThreatMeter/Integration.lua"))("ThreatMeter", addon)
 
 -- A mock secret is recognized by the client predicate, and never formatted
@@ -29,8 +30,16 @@ local threats = {
 local inRaid, groupSize, partySize = false, 5, 4
 local threatQueries = 0
 local lastQueriedEnemy
+local multiThreats, plateTokens = {}, {}
 local api = {
     issecretvalue = IsSecret,
+    GetNamePlates = function()
+        local plates = {}
+        for _, token in ipairs(plateTokens) do
+            plates[#plates+1] = {GetUnit=function() return token end}
+        end
+        return plates
+    end,
     UnitExists = function(token) return units[token] ~= nil end,
     UnitCanAttack = function(_, token) return units[token] and units[token].hostile == true end,
     UnitIsPlayer = function(token) return units[token] and units[token].player == true end,
@@ -49,7 +58,8 @@ local api = {
         threatQueries = threatQueries + 1
         assert(units[enemy] and units[enemy].hostile, "enemy token")
         lastQueriedEnemy = enemy
-        if threats[unit] then return table.unpack(threats[unit], 1, 5) end
+        local state = multiThreats[enemy] and multiThreats[enemy][unit] or threats[unit]
+        if state then return table.unpack(state, 1, 5) end
     end
 }
 local snapshot = addon.BuildSnapshot(api)
@@ -233,6 +243,7 @@ local function MakeRegion(kind, parent)
         Hide = function(self) self.shown = false end,
         IsShown = function(self) return self.shown end,
         SetText = function(self, text) self.text = text end,
+        EnableMouse = function(self, value) self.mouseEnabled = value end,
         GetCenter = function() return 500, 300 end,
         SetHeight = function(self, height) self.height = height end,
         GetHeight = function(self) return self.height end,
@@ -297,6 +308,7 @@ local function MenuNode()
     return node
 end
 for key, value in pairs(api) do _G[key] = value end
+C_NamePlate = {GetNamePlates = api.GetNamePlates}
 local combat = false
 UnitAffectingCombat = function() return combat end
 InCombatLockdown = function() return combat end
@@ -339,6 +351,7 @@ Fire("ADDON_LOADED", "ThreatMeter")
 assert(live.category and SLASH_CWTHREATMETER1 == "/threatmeter")
 assert(controls.CWThreatMeter_ShowPets == "checkbox")
 assert(controls.CWThreatMeter_SourceMode[addon.Source.Focus] == "Focus")
+assert(controls.CWThreatMeter_OverviewRole[addon.OverviewRole.Tank] == "Tank control")
 assert(controls.CWThreatMeter_WarningAt.step == 5 and controls.CWThreatMeter_DangerAt.maximum == 100)
 setters.CWThreatMeter_WarningAt(65)
 setters.CWThreatMeter_DangerAt(85)
@@ -461,4 +474,54 @@ command("options")
 assert(live.opened == 111)
 command("reset")
 assert(CWThreatMeterSettings.x == nil and CWThreatMeterSettings.y == nil)
-print("PASS: 40-player raid, pet filtering, focus/tank tracking, warnings, pinned rows, scroll, native settings/menu, docking and restricted values")
+-- Native menu opens multi view and keeps the selected dock. Click the
+-- first overview row to inspect without any actual target change.
+setters.CWThreatMeter_CombatOnly(false)
+units.nameplate1 = {name="First mob", guid="mob-1", hostile=true}
+units.nameplate2 = {name="Second mob", guid=secret, hostile=true}
+units.nameplate1target = units.player
+units.target = units.nameplate1
+units.raid2target = nil
+plateTokens = {"nameplate1","nameplate2"}
+multiThreats.nameplate1 = {player={true,3,100,100,1000}}
+multiThreats.nameplate2 = {player={false,1,90,100,900}}
+submenu.children["Show multiple targets"].callback()
+assert(CWThreatMeterSettings.viewMode == addon.View.Multi and CWThreatMeterSettings.dockIndex == 1)
+assert(window.height == 108 + 2 * 35, "compact two-row overview")
+local function FirstClickableEnemy()
+    for _, item in ipairs(frames) do
+        if item.kind == "Button" and item.shown and item.mouseEnabled and item.scripts.OnMouseWheel and item.scripts.OnClick then
+            return item
+        end
+    end
+end
+local first = FirstClickableEnemy()
+assert(first, "overview click enabled")
+first.scripts.OnClick(first)
+assert(lastQueriedEnemy == "nameplate1" and units.target == units.nameplate1 and not FirstClickableEnemy(), "inspector does not select enemy")
+units.target = units.nameplate2
+Fire("PLAYER_TARGET_CHANGED")
+assert(lastQueriedEnemy == "nameplate1", "selected target switch leaves GUID inspector alone")
+units.nameplate1 = nil
+plateTokens = {"nameplate2"}
+Fire("NAME_PLATE_UNIT_REMOVED", "nameplate1")
+window.scripts.OnUpdate(window, 0.6)
+assert(FirstClickableEnemy() and window.height == 108 + 35, "lost GUID returns to overview")
+first = FirstClickableEnemy()
+first.scripts.OnClick(first)
+assert(not FirstClickableEnemy() and lastQueriedEnemy == "nameplate2", "visible token-only inspector")
+Fire("NAME_PLATE_UNIT_REMOVED", "nameplate2")
+Fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
+window.scripts.OnUpdate(window, 0.6)
+assert(FirstClickableEnemy() and window.height == 108 + 35, "reused nameplate invalidates old inspection")
+command("control")
+assert(CWThreatMeterSettings.viewMode == addon.View.Multi and CWThreatMeterSettings.overviewRole == addon.OverviewRole.Tank)
+command("hide")
+local hidden = threatQueries
+Fire("NAME_PLATE_UNIT_ADDED", "nameplate4")
+window.scripts.OnUpdate(window, 0.6)
+assert(hidden == threatQueries, "hidden multi view performs no threat collection")
+command("show")
+command("single")
+assert(CWThreatMeterSettings.viewMode == addon.View.Single and not FirstClickableEnemy())
+print("PASS: 40-player raid, combat awareness, native menu/dock, multi-target clicks, disappearing/reused identities, visibility and restricted values")

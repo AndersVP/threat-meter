@@ -29,6 +29,15 @@ Show live, target-specific threat for the local player, group members and access
 - Pin self and single confirmed visible aggro holder when overflowing without duplicates; all other readable entries remain reachable. If multiple holders are reported, show uncertainty and do not choose one arbitrarily.
 - Preserve earlier settings and add source mode, show-pets and threshold defaults. Native controls use documented Settings APIs; slash commands provide the fallback if numeric widgets are unavailable.
 
+## v0.2.0 — optional multi-target overview
+- Same dockable panel and supported native category extension. Single/Multi title-bar controls; Native Threat > Show multiple targets selects multi view, docked to the selected native session when possible. Dark translucent original panel, native font and class colors, muted gold accents.
+- Public C_NamePlate.GetNamePlates and public GetUnit getter yield accessible visible nameplate tokens; add selected/focus and roster target tokens. Avoid duplicates via readable GUIDs or explicit UnitIsUnit comparison; distinct public nameplate slots may be shown without GUIDs, ambiguous non-nameplate aliases are skipped. No guessing identities by names/threat or requesting forbidden nameplates.
+- Up to 40 distinct admitted hostile NPC candidates per refresh; normally exclude idle untargeted creatures, dead units, friendly units and enemy players. Distinguish partial/capped information and missing data from zero.
+- Healer/DPS priority: confirmed personal aggro first, then descending native scaled pull percentage. Tank priority: confirmed not-yours, insecure tanking, confirmed tanking, unknown. “Not yours” does not assert an unintended loss. Use only native readable state and scaled values; no reconstruction of raw restricted numbers.
+- Query up to two native detailed threat states per candidate (player and accessible friendly target); show the target as aggro holder only if its native threat state confirms tanking. Unknown when identity unavailable or a temporary cast target cannot be confirmed. Reuse the full existing party/raid ranking only on enemy inspection.
+- Clicking an overview row inspects the readable full ranking without changing actual selection; Back returns to the overview. Follow readable GUIDs across token changes. For restricted GUIDs, visible nameplate slot inspection ends on added/removed or disappearance; ambiguous other aliases cannot be persistently inspected. Coalesce multi-mode nameplate/roster/target churn into the next half-second tick.
+- Reuse the same compact scrollable/resizable viewport, cap its visible rows to screen height, and preserve earlier saved preferences. Default Single view and personal priority; native settings/slash commands available for tank control.
+
 ## Technical evidence (2026-12-27)
 - https://warcraft.wiki.gg/wiki/API:UnitDetailedThreatSituation — available on Forever 1.60.1; explains current aggro holder and scaled/raw threat. Secret when the client restricts unit threat values.
 - https://wowlua.dev/api/global/UnitDetailedThreatSituation — Forever client documentation confirms signature and restriction.
@@ -44,5 +53,10 @@ Show live, target-specific threat for the local player, group members and access
 - https://warcraft.wiki.gg/wiki/API:UnitGroupRolesAssigned and https://warcraft.wiki.gg/wiki/API:GetPartyAssignment — Forever group role and main tank APIs; guard restricted role data.
 - https://warcraft.wiki.gg/wiki/Creating_a_settings_menu and https://github.com/Gethe/wow-ui-source/blob/forever/Interface/AddOns/Blizzard_SettingsDefinitions_Frame/Controls.lua — native dropdown/slider controls and proxy settings.
 
+- https://warcraft.wiki.gg/wiki/API:C_NamePlate.GetNamePlates — documented Forever visible nameplate API and public GetUnit getter.
+- https://warcraft.wiki.gg/wiki/Event:NAME_PLATE_UNIT_ADDED and https://warcraft.wiki.gg/wiki/Event:NAME_PLATE_UNIT_REMOVED — nameplate slot lifecycle.
+- https://warcraft.wiki.gg/wiki/API:UnitThreatSituation — status semantics for insecure/secure tanking, while detailed API provides the readable scaled value.
+- https://warcraft.wiki.gg/wiki/Secret_Values — guard restricted identities and threat values; do not infer missing data.
+
 ## Non-goals
-No multi-target radar, automatic target actions, bypass of client restrictions, combat logging, meter replacement, threat-per-second or full historical sessions. No attempt to enumerate unknown enemy threat-table members. Live API behavior remains subject to playtesting.
+No inaccessible enemy radar, automatic target actions, bypass of client restrictions, combat logging, meter replacement, threat-per-second or full historical sessions. No attempt to enumerate unknown enemy threat-table members. Live API behavior remains subject to playtesting.
