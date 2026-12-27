@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0-dev
+- In-place native-window presentation adapter: Threat > Single target / Multiple targets. No automatic, floating or adjacent addon window. Use native Create New Window first to display threat beside another meter.
+- Native category selection restores the actual stock view, no changes to native enum, data provider, saved category or controls. One active threat view; minimization, edit mode, noninteractive mode and window deletion observed through safe native post-hooks.
+- Retain rank, marker/name presentation, threat states and inspection; scroll within native body bounds. Legacy dock and floating settings ignored; choose Threat again after reload.
+- Mocked lifecycle and data tests pass. Native visual compatibility and resize/edit behavior still need live testing.
+
 ## 0.2.1-dev
 - Fix single-target/inspection ordering: retained self and aggro-holder rows stay in true descending threat rank, including on overflowing pages.
 - Show real enemy names and client raid target icons (skull, cross, etc.) in the multi-target list and single-target heading. Restricted display-only values can be passed unchanged to supported native widgets; unavailable names/markers degrade safely. No internal nameplate IDs.

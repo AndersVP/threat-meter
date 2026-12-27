@@ -1,4 +1,4 @@
--- Register native AddOns settings for the companion window.
+-- Register native AddOns settings for the threat view.
 local addonName, addon = ...
 local category
 local settingIDs = {
@@ -39,8 +39,8 @@ function addon.RegisterSettings(api, saved, onChanged)
         end)
         api.CreateCheckbox(newCategory, setting, tooltip)
     end
-    AddCheckbox("enabled", "Show threat meter", true, "Show or hide the Threat Meter window.")
-    AddCheckbox("combatOnly", "Only show during combat", false, "Hide the window outside combat.")
+    AddCheckbox("enabled", "Enable threat view", true, "Allow Threat in an existing native damage meter. Select it from the meter's category menu.")
+    AddCheckbox("combatOnly", "Only show during combat", false, "Temporarily return to the native category outside combat.")
     AddCheckbox("showPets", "Show pets", true, "Include pets in the ranking. A confirmed pet aggro holder can still appear in the header.")
 
     -- The modern Forever settings API supports dropdowns and sliders. If

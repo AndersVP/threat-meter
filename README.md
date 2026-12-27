@@ -1,15 +1,17 @@
 # Threat Meter
 
-**0.2.1-dev** — World of Warcraft: Forever threat meter by Chuckle Warriors. It extends the existing damage/healing meter's category menu with a Threat submenu, and displays its own lightweight threat panel. It does not replace Blizzard's meter or add a new native combat-session type.
+**0.3.0-dev** — World of Warcraft: Forever threat meter by Chuckle Warriors. The addon adds Threat to the existing native meter's category menu and shows its own content inside that window. It does not register a new Blizzard data type or modify the native meter engine.
 
 ## Install
-1. Exit WoW, extract the versioned ZIP into `World of Warcraft\_forever_\Interface\AddOns\`.
-2. Verify `ThreatMeter/ThreatMeter.toc` exists inside AddOns, then fully restart WoW.
-3. Enable Threat Meter in the AddOns list. Target an enemy and engage it with your group.
-4. Open the built-in meter's top-left category dropdown, choose **Threat > Show multiple targets** for the overview, or **Threat > Show docked** to open the last view. Alternatively choose **Show floating**, drag the panel, or use `/threatmeter show` if the menu does not appear.
-5. Scroll with the mouse wheel or thumb if there are more readable participants than rows. Drag the bottom-right handle to resize the panel and change its row capacity. Dragging the panel undocks it. When docked, the panel tries to avoid other visible native meters. When a docked native window is unavailable, the panel temporarily falls back to its floating position.
+1. Exit WoW, extract the runtime ZIP into `World of Warcraft\_forever_\Interface\AddOns\`. Replace the existing ThreatMeter folder; verify `ThreatMeter/ThreatMeter.toc`.
+2. Fully restart WoW and enable Threat Meter. Enable the game's built-in damage meter.
+3. Open the existing meter's category dropdown and choose **Threat > Single target** or **Threat > Multiple targets**. No separate threat panel opens.
+4. Choose Damage, Healing or Actions to return to the native view. To have separate meters, use the built-in gear menu's **Create New Window**, then choose Threat on that window.
+5. Scroll within the existing window. Use native Edit Mode for positioning and resizing the primary meter; for secondary windows, temporarily choose a stock category if necessary to use the native resize handle.
 
-Open **Esc > Options > AddOns > Threat Meter** to control visibility, combat-only mode, pet visibility, single-target tracking source, multi-target priority and warning thresholds. Native menu actions respect combat-only visibility.
+Only one native window displays Threat at a time. Selecting Threat in a second native window restores the first. Threat is a live display, not a Blizzard combat-session or historical category. Select Threat after each reload. No unsupported native frame mutation or data-provider replacement; the experimental addon-owned body and title overlay are hidden when exiting the view.
+
+Open **Esc > Options > AddOns > Threat Meter** to control combat-only behavior, pet visibility, tracking source, multi-target priority and warnings.
 
 ## Healer-friendly tracking
 - **Selected target** (default): your hostile target, or the enemy of your friendly selected target.
@@ -20,20 +22,18 @@ Open **Esc > Options > AddOns > Threat Meter** to control visibility, combat-onl
 The tracking label identifies the followed tank when one is selected. Orange `!` and red `!!` warnings default to 80% and 95% of the native pull threshold. Set your own thresholds in increments of five; moving one across the other adjusts the other to preserve a five-point gap. Warnings are visual only.
 
 ## Multi-target overview
-Use **Multi** in the panel's title bar (or **Threat > Show multiple targets** in Blizzard's existing dropdown). **Single** returns to the original target ranking. Both views use the same floating/dockable panel with game fonts, dark translucent surfaces and muted gold accents.
+Use **Threat > Multiple targets** in Blizzard's existing category dropdown. Choose **Threat > Single target** to return to the ranking. Both use the same existing native window body with game fonts, class colors and subdued gold accents.
 
 - Enable enemy nameplates using WoW's existing controls to maximize available visible enemies. The overview reads public visible nameplate tokens plus accessible target, focus and group-member/pet target tokens; it excludes dead enemies and friendly/PvP units, and normally omits idle, untargeted creatures. Raid target marker icons appear next to enemy names when the client supports their display (also in the single-target header). At most 40 distinct admitted enemies are monitored per refresh; the footer marks a cap or partial information when relevant.
 - **Healer / DPS** (default): enemies with confirmed personal aggro first, then descending readable personal pull percentage. At the configured thresholds, orange/red markers appear. A full bar with AGGRO represents the confirmed state, not an invented threat percentage. If only native threat status is available, HIGH or LOW is shown after measured percentages without a numerical bar.
 - **Tank control:** enemies where native data confirms you are not tanking appear first (NOT YOURS, which may be intentional in a multi-tank raid), followed by insecure tanking (AT RISK), confirmed tanking (AGGRO) and unknown state. Use native AddOns settings to select the priority.
 - The overview checks your own native threat and at most one other unit per enemy: the enemy's accessible friendly target is shown as aggro holder only if the threat API explicitly confirms it. If that target is not the holder or its identity is restricted, the header/row can remain unknown. No guess from a mob's selected target.
-- Click an enemy to inspect its complete **readable** party/raid ranking within the same panel; the addon never changes your game target. Click **Back** (the Multi button) to return. A readable GUID tracks the enemy while accessible. With a hidden GUID, only a currently visible nameplate slot can be inspected, and the inspection ends when its slot changes/disappears. Other aliases with unverifiable identity cannot be persistently inspected.
+- Click an enemy to inspect its complete **readable** party/raid ranking within the same panel; the addon never changes your game target. Click **Back** inside the inspected view to return. A readable GUID tracks the enemy while accessible. With a hidden GUID, only a currently visible nameplate slot can be inspected, and the inspection ends when its slot changes/disappears. Other aliases with unverifiable identity cannot be persistently inspected.
 - The overview displays NO DATA when neither percentage nor native state is available; Single still uses a dash for unavailable percentages. The selected target alias is used if native identity proves it is the same enemy as a visible nameplate. Restricted names and marker indices are not used in the model; the client may display opaque values directly using its supported native widgets. If it rejects them, the name or marker remains unavailable. No aggregation or reconstruction of secret threat. Enemies with ambiguous identity may be skipped rather than counted twice. The overview does not run a full group query per enemy: only one selected enemy gets a full ranking. Visible refresh remains approximately twice a second, with multi-mode target/roster/nameplate churn coalesced.
 
 ## Commands
 - `/threatmeter` or `/threatmeter toggle`
-- `/threatmeter show` or `/threatmeter hide`
-- `/threatmeter float` — undock and show
-- `/threatmeter reset` — undock and reset window position
+- `/threatmeter show` — select Threat in the existing primary native meter; `/threatmeter hide` — restore native display
 - `/threatmeter options` — open native settings
 - `/threatmeter status` — show saved preferences
 - `/threatmeter target`, `/threatmeter focus`, `/threatmeter tank` — select tracking source
@@ -47,8 +47,8 @@ Use **Multi** in the panel's title bar (or **Threat > Show multiple targets** in
 - Single-target bars represent relative raw threat (largest readable displayed value fills the row). Multi-target bars represent the personal scaled pull threshold or explicit aggro state. Class colors and icons are displayed where readable and available from the client.
 - Percentages represent proximity to pulling aggro: 100% is the API's pull threshold. AGGRO means the client explicitly reports that unit is tanking. Orange/red percentage warnings use your chosen thresholds.
 - The panel is not an authoritative list of all participants. Missing/restricted data is omitted rather than guessed. When the game withholds threat values, the meter cannot calculate them.
-- Full readable party/raid data (up to 40 players and their accessible pets) is retained. The list shows up to seven rows by default, configurable by resizing (3–20 visible when enough data exists); scroll to access the remaining participants. Your readable row and the single confirmed visible aggro holder remain visible when overflow occurs; each page stays in descending true threat rank. Hiding pets filters the ranking, but a confirmed pet aggro holder may still appear in the header.
+- Full readable party/raid data (up to 40 players and their accessible pets) is retained. The list fits the existing native meter's available body height (up to 20 visible); scroll to access the remaining participants. Your readable row and the single confirmed visible aggro holder remain visible when overflow occurs; each page stays in descending true threat rank. Hiding pets filters the ranking, but a confirmed pet aggro holder may still appear in the header.
 - The window updates while visible. Use combat-only or hide to stop collection when not needed.
-- Existing enabled, combat-only and position settings are preserved. New dimensions default to seven rows and a 325-pixel width. Docking is opt-in. Existing saves gain Single view and Healer/DPS priority defaults. Earlier tracking source, docking, dimensions, pets and warning settings are retained.
+- Existing enabled, combat-only, tracking source, pets, overview role and warning preferences are retained. Earlier independent panel dimensions and dock/position preferences are ignored. Native meter position/size remain exactly as configured by the game. The in-place preview fails back to the native view if its required layout is unsupported.
 
-Run the mocked fixtures from the repository root with `lua tests/test_threat_meter.lua` and `lua tests/test_multi_target.lua` (Lua 5.4). See ADDON_SPEC.md, PRODUCTIONPLAN.md, AGENTS.md and CHANGELOG.md. This is a development preview: the owner confirmed Single renders in live play, and reported ranking, naming and overlap issues; this patch passes mock tests and needs a fresh live playtest. Build an install ZIP with `python3 scripts/package.py`.
+Run the mocked fixtures from the repository root with `lua tests/test_threat_meter.lua` and `lua tests/test_multi_target.lua` (Lua 5.4). See ADDON_SPEC.md, PRODUCTIONPLAN.md, AGENTS.md and CHANGELOG.md. This is a development preview: the owner confirmed Single renders in live play, and reported ranking, naming and overlap issues; this in-place patch passes mock tests and needs a fresh live playtest. Build an install ZIP with `python3 scripts/package.py`.

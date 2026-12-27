@@ -1,7 +1,7 @@
 -- Coalesce updates while visible; no polling or threat collection while hidden.
 local addonName, addon = ...
 local frame = CreateFrame("Frame")
-local window, settings
+local window, settings, activeMeter
 local menuRegistered = false
 local lastEnemyKey, lastSourceMode, lastView
 local inspected, clickRows, inspectionNotice = nil, {}, nil
@@ -34,7 +34,8 @@ local function PrintMessage(message)
 end
 
 local function Refresh()
-    if not window or not window:IsShown() then return end
+    if not window or not activeMeter or not window:IsVisible()
+        or not addon.NativeMeterBodyVisible(activeMeter) then return end
     local snapshot
     if settings.viewMode == addon.View.Multi then
         local units = addon.CollectGroupUnits(api)
@@ -73,19 +74,66 @@ end
 
 local function ApplyVisibility()
     if not settings or not window then return end
-    if settings.enabled and (not settings.combatOnly or UnitAffectingCombat("player")) then
-        window:Show()
+    local visible = activeMeter and settings.enabled and addon.NativeMeterVisible(activeMeter)
+        and (not settings.combatOnly or addon.SafeCall(api, "UnitAffectingCombat", "player") == true)
+    window:SetThreatVisible(visible == true)
+    if visible then
+        window:UpdateHeader(settings.viewMode)
         Refresh()
-    else
-        window:Hide()
     end
 end
 
-local function SetView(view)
-    settings.viewMode = view
+local function LeaveNativeMeter(native)
+    if not activeMeter or (native and activeMeter.native ~= native) then return end
+    activeMeter = nil
     inspected, clickRows, inspectionNotice = nil, {}, nil
-    if window then window:ResetScroll() end
+    window:Detach()
+end
+
+local function NativeLayoutChanged(native)
+    if activeMeter and activeMeter.native == native then ApplyVisibility() end
+end
+
+local function OpenNativeMeter(index, view)
+    local record = addon.GetNativeMeter(index)
+    if not record or not addon.ObserveNativeMeter(record, LeaveNativeMeter, NativeLayoutChanged) then
+        PrintMessage("Native meter unavailable. Enable the built-in meter, then select Threat from its category menu.")
+        return false
+    end
+    LeaveNativeMeter()
+    local ok = pcall(window.Attach, window, record)
+    if not ok then
+        window:Detach()
+        PrintMessage("Native meter layout is unsupported. No separate window was opened.")
+        return false
+    end
+    activeMeter = record
+    settings.enabled = true
+    settings.viewMode = view or settings.viewMode
+    inspected, clickRows, inspectionNotice = nil, {}, nil
+    window:ResetScroll()
+    local shown = pcall(ApplyVisibility)
+    if not shown then
+        LeaveNativeMeter()
+        PrintMessage("Native meter layout is unsupported. No separate window was opened.")
+        return false
+    end
+    pcall(addon.RefreshSettings, Settings)
+    return activeMeter ~= nil
+end
+
+local function SetView(view)
+    if not activeMeter then return OpenNativeMeter(1, view) end
+    settings.viewMode = view
+    settings.enabled = true
+    inspected, clickRows, inspectionNotice = nil, {}, nil
+    window:ResetScroll()
     ApplyVisibility()
+    pcall(addon.RefreshSettings, Settings)
+end
+
+local function BackToOverview()
+    SetView(addon.View.Multi)
 end
 
 local function InspectEnemy(key)
@@ -100,34 +148,25 @@ end
 
 local function SetEnabled(enabled)
     settings.enabled = enabled == true
-    ApplyVisibility()
+    if settings.enabled and not activeMeter then
+        OpenNativeMeter(1, settings.viewMode)
+    elseif not settings.enabled then
+        LeaveNativeMeter()
+    else
+        ApplyVisibility()
+    end
     pcall(addon.RefreshSettings, Settings)
 end
 
--- Menu registration can happen before or after Blizzard_Menu loads.
 local function TryRegisterMenu()
     if menuRegistered or not window then return end
-    menuRegistered = addon.RegisterMeterMenu(Menu, function(index)
-        window:Dock(index)
-        SetEnabled(true)
-    end, function()
-        window:Float()
-        SetEnabled(true)
-    end, function()
-        SetEnabled(false)
-    end, function(index)
-        if index then window:Dock(index) else window:Float() end
-        settings.viewMode = addon.View.Multi
-        inspected, clickRows, inspectionNotice = nil, {}, nil
-        window:ResetScroll()
-        SetEnabled(true)
-    end)
+    menuRegistered = addon.RegisterMeterMenu(Menu, OpenNativeMeter)
 end
 
 local function HandleCommand(message)
     local command = string.lower(string.match(message or "", "^%s*(.-)%s*$"))
     if command == "" or command == "toggle" then
-        SetEnabled(not settings.enabled)
+        SetEnabled(not activeMeter or not settings.enabled)
     elseif command == "show" or command == "on" then
         SetEnabled(true)
     elseif command == "hide" or command == "off" then
@@ -156,11 +195,8 @@ local function HandleCommand(message)
         ApplyVisibility()
         pcall(addon.RefreshSettings, Settings)
         PrintMessage("Warning " .. settings.warningAt .. "%; danger " .. settings.dangerAt .. "%.")
-    elseif command == "float" then
-        window:Float()
-        SetEnabled(true)
-    elseif command == "reset" then
-        window:ResetPosition()
+    elseif command == "float" or command == "reset" then
+        PrintMessage("Use the native meter's Create New Window or Edit Mode. Threat does not create a floating window.")
     elseif command == "options" then
         if InCombatLockdown and InCombatLockdown() then
             PrintMessage("Open settings after combat.")
@@ -171,13 +207,13 @@ local function HandleCommand(message)
     elseif command == "status" then
         PrintMessage("Enabled: " .. (settings.enabled and "yes" or "no")
             .. "; combat only: " .. (settings.combatOnly and "yes" or "no")
-            .. "; dock: " .. (settings.dockIndex and tostring(settings.dockIndex) or "floating")
+            .. "; native window: " .. (activeMeter and tostring(activeMeter.index) or "none")
             .. "; view: " .. (settings.viewMode == addon.View.Multi and "multiple" or "single")
             .. "; tracking: " .. addon.SourceNames[settings.sourceMode]
             .. "; pets: " .. (settings.showPets and "shown" or "hidden")
             .. "; warning/danger: " .. settings.warningAt .. "%/" .. settings.dangerAt .. "%.")
     else
-        PrintMessage("Commands: /threatmeter show | hide | toggle | float | reset | options | status | target | focus | tank | single | multi | personal | control | pets | warning <percent> | danger <percent>")
+        PrintMessage("Commands: /threatmeter show | hide | toggle | options | status | target | focus | tank | single | multi | personal | control | pets | warning <percent> | danger <percent>")
     end
 end
 
@@ -196,14 +232,20 @@ frame:SetScript("OnEvent", function(self, event, loadedAddonName)
     if event == "ADDON_LOADED" and loadedAddonName == addonName then
         CWThreatMeterSettings = addon.NormalizeSettings(CWThreatMeterSettings)
         settings = CWThreatMeterSettings
-        window = addon.CreateWindow(settings, function() SetEnabled(false) end, SetView, InspectEnemy)
+        window = addon.CreateWindow(settings, BackToOverview, InspectEnemy, function()
+            LeaveNativeMeter()
+            PrintMessage("Threat view could not render. The native meter was restored.")
+        end)
         window:SetScript("OnUpdate", function(self, elapsed)
             elapsedSinceUpdate = elapsedSinceUpdate + elapsed
             if elapsedSinceUpdate >= 0.5 then Refresh() end
         end)
         SLASH_CWTHREATMETER1 = "/threatmeter"
         SlashCmdList.CWTHREATMETER = HandleCommand
-        local success, registered = pcall(addon.RegisterSettings, Settings, settings, ApplyVisibility)
+        local success, registered = pcall(addon.RegisterSettings, Settings, settings, function()
+            if not settings.enabled then LeaveNativeMeter() end
+            ApplyVisibility()
+        end)
         if not success or not registered then
             PrintMessage("Settings page unavailable. Use /threatmeter show or hide.")
         end
