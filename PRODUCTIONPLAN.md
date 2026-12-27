@@ -1,6 +1,6 @@
 # Threat Meter — Production Plan
 
-Version: 0.2.0-dev
+Version: 0.2.1-dev
 
 ## M0 — first playable
 - [x] Research Forever native threat API, including restricted values.
@@ -48,6 +48,15 @@ Version: 0.2.0-dev
 - [x] Test same-named enemies, ambiguous/restricted aliases, caps, partial states, prioritization, token reuse/disappearance, click without target changes, scroll, settings, docking and hidden collection using Lua mocks.
 - [ ] Live verification on Forever: visible hostile nameplates, group/focus targets, actual availability in dungeons and raids, identity restriction fallback, no duplicated enemy rows, stable inspection, UI appearance and performance at multiple UI scales.
 - [ ] Live acceptance of all prior development milestones.
+
+## M4.1 — v0.2.1-dev live playtest corrections
+- [x] Owner live screenshots confirm Single renders real group threat and class-icon rows, but pinning produces out-of-order ranks; Multi renders nameplate token labels and unavailable threat values; native meter overlaps panel in example.
+- [x] Keep Single appearance; sort each visible page by true rank even when self and the holder are retained.
+- [x] Use native enemy name/raid marker presentation (opaque values passed only to native sinks). Unknown display values degrade safely. Prefer proven selected-target alias; use readable status as fallback for multi threat values.
+- [x] Reduce multi row clutter and choose non-overlapping docking positions where possible.
+- [x] Mock regression tests for opaque display sinks, skull marker and marker removal, sorted pinning, state-only threat, alias selection and adjacent meter geometry.
+- [ ] Owner playtest: names appear on selected and unselected dungeon mobs, skull/cross markers show and update during combat, unreadable state remains NO DATA, no wrong identities or Lua errors; confirm ranking and dock placement.
+- [ ] Check live raid and dungeon restrictions (some supported presentation sinks may still reject a value in live client); retains development preview status.
 
 ## M5 — release readiness
 No more planned feature integrations. Verify and polish the live client, choose license and obtain owner approval before merging/publishing a stable release.

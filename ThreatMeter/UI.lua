@@ -37,6 +37,34 @@ local function SetClassIcon(icon, row)
     return false
 end
 
+-- Only the native text and texture sinks receive opaque presentation
+-- values. Never read back their text/coordinates, concatenate the names,
+-- index a marker table with a restricted value, or use them for sorting.
+local function SetEnemyName(label, name, nativeName, prefix)
+    if nativeName and pcall(label.SetText, label, nativeName.value) then return end
+    label:SetText((prefix or "") .. (name or "Unknown enemy"))
+end
+
+local function SetMarkerIcon(icon, marker, nativeMarker)
+    icon:Hide()
+    if not marker and not nativeMarker then return false end
+    icon:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcons")
+    if nativeMarker then
+        -- Documented on Forever: SetSpriteSheetCell accepts opaque cell
+        -- values. If unavailable, leave the marker blank rather than guess.
+        if type(icon.SetSpriteSheetCell) ~= "function"
+            or not pcall(icon.SetSpriteSheetCell, icon, nativeMarker.value, 4, 4) then
+            return false
+        end
+    else
+        local column = (marker - 1) % 4
+        local row = math.floor((marker - 1) / 4)
+        icon:SetTexCoord(column / 4, (column + 1) / 4, row / 4, (row + 1) / 4)
+    end
+    icon:Show()
+    return true
+end
+
 function addon.CreateWindow(saved, onClose, onViewChanged, onInspect)
     local frame = CreateFrame("Frame", nil, UIParent)
     frame:SetSize(saved.width, EMPTY_HEIGHT)
@@ -90,6 +118,10 @@ function addon.CreateWindow(saved, onClose, onViewChanged, onInspect)
     local enemy = MakeLabel(frame, "GameFontHighlightSmall", saved.width - 24)
     enemy:SetPoint("TOPLEFT", GAP, -30)
     enemy:SetTextColor(0.77, 0.82, 0.87)
+    local enemyMarker = frame:CreateTexture(nil, "OVERLAY")
+    enemyMarker:SetSize(14, 14)
+    enemyMarker:SetPoint("TOPLEFT", GAP, -29)
+    enemyMarker:Hide()
     local holder = MakeLabel(frame, "GameFontHighlightSmall", saved.width - 24)
     holder:SetPoint("TOPLEFT", GAP, -46)
     holder:SetTextColor(0.78, 0.66, 0.43)
@@ -291,16 +323,24 @@ function addon.CreateWindow(saved, onClose, onViewChanged, onInspect)
         single.shade:SetColorTexture(0.32, 0.25, 0.13, saved.viewMode == addon.View.Single and 1 or 0.35)
         multi.shade:SetColorTexture(0.32, 0.25, 0.13, saved.viewMode == addon.View.Multi and 1 or 0.35)
         multi.text:SetText(snapshot.inspected and "Back" or "Multi")
+        enemy:ClearAllPoints()
+        enemy:SetPoint("TOPLEFT", GAP, -30)
+        enemyMarker:Hide()
         if snapshot.multi then
             local control = snapshot.overviewRole == addon.OverviewRole.Tank
             enemy:SetText(control and "Multiple targets · Tank control" or "Multiple targets · Personal threat")
             holder:SetText(snapshot.notice or "Click an enemy to inspect")
-            nameHeader:SetText("Enemy / aggro holder")
+            nameHeader:SetText("Enemy")
             percentHeader:SetText(control and "Control" or "To pull")
         else
             local source = snapshot.sourceLabel or "Target"
             if snapshot.sourceName then source = source .. " (" .. snapshot.sourceName .. ")" end
-            enemy:SetText(source .. ": " .. (snapshot.enemyName or "No enemy"))
+            if SetMarkerIcon(enemyMarker, snapshot.marker, snapshot.nativeMarker) then
+                enemy:ClearAllPoints()
+                enemy:SetPoint("TOPLEFT", GAP + 18, -30)
+                enemy:SetWidth(width - 42)
+            end
+            SetEnemyName(enemy, snapshot.enemyName or "No enemy", snapshot.nativeName, source .. ": ")
             if snapshot.multipleHolders then
                 holder:SetText("Aggro: multiple reported")
             else
@@ -334,17 +374,23 @@ function addon.CreateWindow(saved, onClose, onViewChanged, onInspect)
                     view.key = row.key
                     view.frame:EnableMouse(true)
                     view.frame:EnableMouseWheel(true)
-                    view.icon:Hide()
-                    view.member:SetPoint("TOPLEFT", 6, -2)
-                    view.member:SetWidth(rowWidth - 86)
-                    view.member:SetText(row.name)
-                    view.sub:ClearAllPoints()
-                    view.sub:SetPoint("BOTTOMLEFT", 6, 2)
-                    view.sub:SetWidth(rowWidth - 86)
-                    local aggro = row.holder and ("Aggro: " .. row.holder) or "Aggro: unknown"
-                    if not row.inspectable then aggro = aggro .. " · ID unavailable" end
-                    view.sub:SetText(aggro)
-                    view.sub:Show()
+                    local hasMarker = SetMarkerIcon(view.icon, row.marker, row.nativeMarker)
+                    local inset = hasMarker and 25 or 6
+                    -- Names and markers are the primary information. Only
+                    -- show a second line when the holder was confirmed.
+                    view.member:SetWidth(rowWidth - inset - 82)
+                    SetEnemyName(view.member, row.name, row.nativeName)
+                    if row.holder then
+                        view.member:SetPoint("TOPLEFT", inset, -2)
+                        view.sub:ClearAllPoints()
+                        view.sub:SetPoint("BOTTOMLEFT", inset, 2)
+                        view.sub:SetWidth(rowWidth - inset - 82)
+                        view.sub:SetText("Aggro: " .. row.holder)
+                        view.sub:Show()
+                    else
+                        view.member:SetPoint("LEFT", inset, 0)
+                        view.sub:Hide()
+                    end
                     text, level = row.display, row.level
                     color = level == "danger" and {0.50, 0.15, 0.12, 0.95}
                         or level == "warning" and {0.51, 0.32, 0.12, 0.95}
@@ -376,6 +422,8 @@ function addon.CreateWindow(saved, onClose, onViewChanged, onInspect)
                     view.percent:SetTextColor(1, 0.35, 0.30)
                 elseif level == "warning" then
                     view.percent:SetTextColor(1, 0.76, 0.33)
+                elseif level == "unknown" or level == "unavailable" then
+                    view.percent:SetTextColor(0.61, 0.68, 0.73)
                 end
                 SetColor(view.fill, color)
                 if row.barFraction and row.barFraction > 0 then

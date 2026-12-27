@@ -38,6 +38,13 @@ Show live, target-specific threat for the local player, group members and access
 - Clicking an overview row inspects the readable full ranking without changing actual selection; Back returns to the overview. Follow readable GUIDs across token changes. For restricted GUIDs, visible nameplate slot inspection ends on added/removed or disappearance; ambiguous other aliases cannot be persistently inspected. Coalesce multi-mode nameplate/roster/target churn into the next half-second tick.
 - Reuse the same compact scrollable/resizable viewport, cap its visible rows to screen height, and preserve earlier saved preferences. Default Single view and personal priority; native settings/slash commands available for tank control.
 
+## v0.2.1 — live-feedback readability fixes
+- Preserve the single-target art direction and raw-threat rank. Pinning determines which rows remain visible but the resulting viewport is sorted by true rank.
+- Show actual current enemy names and raid target markers using client-native text and texture widgets. Readable names and marker indices can be used as labels; restricted values are unavailable to data logic. Only explicitly supported display sinks receive opaque native presentation values unchanged (FontString:SetText, Texture:SetSpriteSheetCell). No reading back, comparison, formatting, sorting, reconstruction, persistence or use as identity. If the setter/API is unavailable, show Unknown enemy or no marker; do not show internal slot IDs.
+- The current selected-target alias is preferred for a proven same-enemy nameplate. Keep its stable GUID or slot identity, and do not silently follow target changes in the inspector. Use readable UnitThreatSituation status when detailed status is unavailable; personal overview displays HIGH/LOW or confirmed AGGRO without fabricating a bar/percentage. Confirmed personal aggro first, then descending measured percentages, then state-only HIGH/LOW and NO DATA. Tank control uses the same native state semantics. A state-only query is conditional and bounded to the same player and potential holder.
+- Center names when no holder is confirmed, omit repeated unknown-holder lines, and show NO DATA rather than an unexplained dash. Keep the existing single-target design.
+- Dock beside the chosen native meter while trying to avoid other visible native meter windows. If space is insufficient, use the lowest-overlap candidate. Do not move native windows; manually positioned floating panels are unchanged.
+
 ## Technical evidence (2026-12-27)
 - https://warcraft.wiki.gg/wiki/API:UnitDetailedThreatSituation — available on Forever 1.60.1; explains current aggro holder and scaled/raw threat. Secret when the client restricts unit threat values.
 - https://wowlua.dev/api/global/UnitDetailedThreatSituation — Forever client documentation confirms signature and restriction.
@@ -57,6 +64,10 @@ Show live, target-specific threat for the local player, group members and access
 - https://warcraft.wiki.gg/wiki/Event:NAME_PLATE_UNIT_ADDED and https://warcraft.wiki.gg/wiki/Event:NAME_PLATE_UNIT_REMOVED — nameplate slot lifecycle.
 - https://warcraft.wiki.gg/wiki/API:UnitThreatSituation — status semantics for insecure/secure tanking, while detailed API provides the readable scaled value.
 - https://warcraft.wiki.gg/wiki/Secret_Values — guard restricted identities and threat values; do not infer missing data.
+
+- https://warcraft.wiki.gg/wiki/API:FontString_SetText — supported Forever native display sink, allows secret text aspect.
+- https://warcraft.wiki.gg/wiki/API:TextureBase_SetSpriteSheetCell — supported Forever native texture sink for conditional secret marker cells; https://warcraft.wiki.gg/wiki/API_GetRaidTargetIndex — current marker API.
+- https://github.com/Gethe/wow-ui-source/blob/live/Interface/AddOns/Blizzard_UnitFrame/Mainline/TargetFrame.lua — verifies the native 4-by-4 raid marker texture layout; use the local client texture only.
 
 ## Non-goals
 No inaccessible enemy radar, automatic target actions, bypass of client restrictions, combat logging, meter replacement, threat-per-second or full historical sessions. No attempt to enumerate unknown enemy threat-table members. Live API behavior remains subject to playtesting.

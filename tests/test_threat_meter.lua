@@ -47,6 +47,7 @@ local api = {
     UnitIsFriend = function(_, token) return units[token] and units[token].friendly == true end,
     UnitIsUnit = function(a,b) return a == b or (units[a] and units[b] and rawequal(units[a], units[b])) end,
     UnitName = function(token) return units[token] and units[token].name end,
+    GetRaidTargetIndex = function(token) return units[token] and units[token].marker end,
     UnitGUID = function(token) return units[token] and units[token].guid end,
     UnitGroupRolesAssigned = function(token) return units[token] and units[token].role end,
     GetPartyAssignment = function(role, token) return role == "MAINTANK" and units[token] and units[token].mainTank == true end,
@@ -58,7 +59,13 @@ local api = {
         threatQueries = threatQueries + 1
         assert(units[enemy] and units[enemy].hostile, "enemy token")
         lastQueriedEnemy = enemy
-        local state = multiThreats[enemy] and multiThreats[enemy][unit] or threats[unit]
+        local states = multiThreats[enemy]
+        if enemy == "target" and not states then
+            for token, candidate in pairs(multiThreats) do
+                if rawequal(units.target, units[token]) then states = candidate break end
+            end
+        end
+        local state = states and states[unit] or threats[unit]
         if state then return table.unpack(state, 1, 5) end
     end
 }
@@ -71,7 +78,10 @@ assert(visible[4].token == "player" and visible[4].rank == 6, "own row pinned wi
 assert(snapshot.rows[6].classToken == "PRIEST", "readable class token")
 assert(visible[1].token == "party2" and offset == 0 and maximum == 2)
 local last = addon.VisibleRows(snapshot, 4, 99)
-assert(last[4].token == "player" and last[3].token == "party1" and last[2].token == "partypet4", "tank and self pinned; last readable participant reachable")
+assert(last[4].token == "player" and last[1].token == "party1" and last[3].token == "partypet4", "tank and self retained, sorted by true rank")
+for _, page in ipairs({visible, last}) do
+    for i = 2, #page do assert(page[i - 1].rank < page[i].rank, "descending threat order on each page") end
+end
 assert(addon.FormatPullPercent(snapshot.rows[1]) == "94%")
 assert(addon.FormatPullPercent(snapshot.rows[2]) == "AGGRO")
 assert(snapshot.total == 6, "includes accessible pet")
@@ -149,7 +159,8 @@ assert(addon.SelectEnemy(api) == nil, "dead enemy ignored")
 units.target = nil
 assert(addon.BuildSnapshot(api, 7).message:find("Select an enemy", 1, true))
 units.target = {name = secret, hostile = true}
-assert(addon.BuildSnapshot(api, 7).enemyName == "Selected enemy", "secret name guarded")
+local hiddenName = addon.BuildSnapshot(api, 7)
+assert(hiddenName.enemyName == "Unknown enemy" and rawequal(hiddenName.nativeName.value, secret), "secret name guarded and opaque for display")
 
 threats.party2 = {false, 0, secret, secret, secret}
 snapshot = addon.BuildSnapshot(api, 7)
@@ -200,7 +211,8 @@ assert(snapshot.total == 80 and #snapshot.rows == 80, "full 40-player raid with 
 local seen = {}
 for position = 0, 80 do
     local page, _, maximum = addon.VisibleRows(snapshot, 7, position)
-    assert(#page == 7 and page[7].token == "player" and page[6].token == "raid40", "self and aggro holder pinned while scrolling")
+    assert(#page == 7 and page[7].token == "player" and page[1].token == "raid40", "self and aggro holder retained while scrolling")
+    for i = 2, #page do assert(page[i - 1].rank < page[i].rank, "viewport is always sorted") end
     for _, row in ipairs(page) do seen[row.token] = true end
     if position == maximum then break end
 end
@@ -213,7 +225,7 @@ assert(filteredRaid.total == 40 and #filteredRaid.rows == 40 and filteredRaid.ag
 threats.player = {secret, secret, secret, secret, secret}
 snapshot = addon.BuildSnapshot(api)
 local page, _, maxOffset = addon.VisibleRows(snapshot, 7, 100)
-assert(#page == 7 and maxOffset == 72 and page[6].rank == 79 and page[7].token == "raid40")
+assert(#page == 7 and maxOffset == 72 and page[7].rank == 79 and page[1].token == "raid40")
 groupSize = 3
 for index = 1, 40 do
     threats["raid" .. index] = nil
@@ -229,10 +241,15 @@ x,y = addon.DockPosition(100, 40, 400, 600, 300, 150, 1200, 800)
 assert(x == 100 and y == 754)
 x,y = addon.DockPosition(10, 40, 400, 700, 300, 400, 1200, 800)
 assert(x == 404 and y == 700)
+-- Other native meter immediately below the selected meter.
+x,y = addon.DockPosition(100, 400, 400, 600, 300, 180, 1200, 800,
+    {{left=100,bottom=210,right=410,top=396}})
+assert(x == 100 and y == 784, "avoid overlap with adjacent native healing meter")
 
 -- Mock frame methods so the actual runtime files are parsed and exercised
 -- without pretending to test Blizzard's live widget or threat behavior.
-local frames = {}
+local frames, regions = {}, {}
+local rejectNativePresentation = false
 local function MakeRegion(kind, parent)
     local region = { shown = true, scripts = {}, events = {}, text = "", kind = kind, parent = parent, width = 300, height = 100 }
     local methods = {
@@ -242,7 +259,16 @@ local function MakeRegion(kind, parent)
         Show = function(self) self.shown = true end,
         Hide = function(self) self.shown = false end,
         IsShown = function(self) return self.shown end,
-        SetText = function(self, text) self.text = text end,
+        SetText = function(self, text)
+            if rejectNativePresentation and IsSecret(text) then error("native text rejected") end
+            self.text = text
+        end,
+        SetTexture = function(self, file) self.texture = file end,
+        SetTexCoord = function(self, ...) self.coords = {...}; self.cell = nil end,
+        SetSpriteSheetCell = function(self, cell, rows, columns)
+            if rejectNativePresentation and IsSecret(cell) then error("native marker rejected") end
+            self.cell, self.sheetRows, self.sheetColumns = cell, rows, columns
+        end,
         EnableMouse = function(self, value) self.mouseEnabled = value end,
         GetCenter = function() return 500, 300 end,
         SetHeight = function(self, height) self.height = height end,
@@ -267,8 +293,16 @@ local function MakeRegion(kind, parent)
         GetLeft = function() return 0 end,
         GetBottom = function() return 0 end,
         SetWidth = function(self, width) self.width = width end,
-        CreateTexture = function() return MakeRegion() end,
-        CreateFontString = function() return MakeRegion() end,
+        CreateTexture = function(self)
+            local region = MakeRegion("Texture", self)
+            regions[#regions+1] = region
+            return region
+        end,
+        CreateFontString = function(self)
+            local region = MakeRegion("FontString", self)
+            regions[#regions+1] = region
+            return region
+        end,
     }
     return setmetatable(region, {__index = function(_, key)
         return methods[key] or function() end
@@ -477,10 +511,11 @@ assert(CWThreatMeterSettings.x == nil and CWThreatMeterSettings.y == nil)
 -- Native menu opens multi view and keeps the selected dock. Click the
 -- first overview row to inspect without any actual target change.
 setters.CWThreatMeter_CombatOnly(false)
-units.nameplate1 = {name="First mob", guid="mob-1", hostile=true}
-units.nameplate2 = {name="Second mob", guid=secret, hostile=true}
+units.nameplate1 = {name="First mob", guid="mob-1", hostile=true, marker=8}
+units.nameplate2 = {name=secret, guid=secret, hostile=true, marker=secret}
 units.nameplate1target = units.player
 units.target = units.nameplate1
+units.targettarget = units.player
 units.raid2target = nil
 plateTokens = {"nameplate1","nameplate2"}
 multiThreats.nameplate1 = {player={true,3,100,100,1000}}
@@ -488,6 +523,32 @@ multiThreats.nameplate2 = {player={false,1,90,100,900}}
 submenu.children["Show multiple targets"].callback()
 assert(CWThreatMeterSettings.viewMode == addon.View.Multi and CWThreatMeterSettings.dockIndex == 1)
 assert(window.height == 108 + 2 * 35, "compact two-row overview")
+local function VisibleRegion(predicate)
+    for _, region in ipairs(regions) do
+        if region.shown and region.parent and region.parent.shown and predicate(region) then return region end
+    end
+end
+assert(VisibleRegion(function(item) return item.kind == "FontString" and rawequal(item.text, secret) end),
+    "restricted name is passed directly to native text display")
+assert(VisibleRegion(function(item) return item.kind == "Texture" and rawequal(item.cell, secret)
+    and item.sheetRows == 4 and item.sheetColumns == 4 end), "opaque raid marker goes directly to native widget")
+assert(VisibleRegion(function(item) return item.kind == "Texture" and rawget(item, "texture") and item.texture:find("RaidTargetingIcons",1,true)
+    and rawget(item, "coords") and item.coords[1] == 0.75 and item.coords[3] == 0.25 end), "readable skull icon")
+assert(VisibleRegion(function(item) return item.kind == "FontString" and item.text == "First mob" end),
+    "readable enemy name displayed")
+rejectNativePresentation = true
+window.scripts.OnUpdate(window, 0.6)
+assert(VisibleRegion(function(item) return item.kind == "FontString" and item.text == "Unknown enemy" end),
+    "unsupported native secret text degrades without error")
+assert(not VisibleRegion(function(item) return item.kind == "Texture" and rawequal(item.cell, secret) end),
+    "unsupported native secret marker hidden")
+rejectNativePresentation = false
+window.scripts.OnUpdate(window, 0.6)
+units.nameplate1.marker = nil
+Fire("RAID_TARGET_UPDATE")
+window.scripts.OnUpdate(window, 0.6)
+assert(not VisibleRegion(function(item) return item.kind == "Texture" and rawget(item, "coords") and item.coords[1] == 0.75 end),
+    "removed marker no longer shown")
 local function FirstClickableEnemy()
     for _, item in ipairs(frames) do
         if item.kind == "Button" and item.shown and item.mouseEnabled and item.scripts.OnMouseWheel and item.scripts.OnClick then
@@ -498,10 +559,11 @@ end
 local first = FirstClickableEnemy()
 assert(first, "overview click enabled")
 first.scripts.OnClick(first)
-assert(lastQueriedEnemy == "nameplate1" and units.target == units.nameplate1 and not FirstClickableEnemy(), "inspector does not select enemy")
+assert(lastQueriedEnemy == "target" and units.target == units.nameplate1 and not FirstClickableEnemy(), "inspector uses confirmed selected alias and does not select enemy")
 units.target = units.nameplate2
 Fire("PLAYER_TARGET_CHANGED")
-assert(lastQueriedEnemy == "nameplate1", "selected target switch leaves GUID inspector alone")
+window.scripts.OnUpdate(window, 0.6)
+assert(lastQueriedEnemy == "nameplate1", "selected target switch leaves GUID inspector on same enemy")
 units.nameplate1 = nil
 plateTokens = {"nameplate2"}
 Fire("NAME_PLATE_UNIT_REMOVED", "nameplate1")
@@ -509,7 +571,7 @@ window.scripts.OnUpdate(window, 0.6)
 assert(FirstClickableEnemy() and window.height == 108 + 35, "lost GUID returns to overview")
 first = FirstClickableEnemy()
 first.scripts.OnClick(first)
-assert(not FirstClickableEnemy() and lastQueriedEnemy == "nameplate2", "visible token-only inspector")
+assert(not FirstClickableEnemy() and lastQueriedEnemy == "target", "visible token-only inspector uses confirmed selected alias")
 Fire("NAME_PLATE_UNIT_REMOVED", "nameplate2")
 Fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
 window.scripts.OnUpdate(window, 0.6)

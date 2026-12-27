@@ -154,6 +154,34 @@ end
 addon.IsSecret, addon.Readable, addon.SafeCall = IsSecret, Readable, SafeCall
 addon.IsNumber, addon.IsEnemyNPC, addon.ResolveEnemy = IsNumber, IsEnemyNPC, ResolveEnemy
 
+-- Separate readable identity from opaque, display-only client values.
+-- The latter are forwarded unchanged to supported native widgets. They
+-- never participate in identity checks, comparisons, sorting or settings.
+function addon.EnemyPresentation(api, token)
+    local result = {name = "Unknown enemy"}
+    if type(api.UnitName) == "function" then
+        local ok, name = pcall(api.UnitName, token)
+        if ok and type(name) ~= "nil" then
+            if IsSecret(api, name) then
+                result.nativeName = {value = name}
+            elseif type(name) == "string" and name ~= "" then
+                result.name = name
+            end
+        end
+    end
+    if type(api.GetRaidTargetIndex) == "function" then
+        local ok, marker = pcall(api.GetRaidTargetIndex, token)
+        if ok and type(marker) ~= "nil" then
+            if IsSecret(api, marker) then
+                result.nativeMarker = {value = marker}
+            elseif IsNumber(api, marker) and marker >= 1 and marker <= 8 and marker % 1 == 0 then
+                result.marker = marker
+            end
+        end
+    end
+    return result
+end
+
 addon.View = { Single = 1, Multi = 2 }
 addon.OverviewRole = { Personal = 1, Tank = 2 }
 
@@ -227,10 +255,8 @@ function addon.BuildEnemySnapshot(api, settings, enemy, sourceLabel, sourceName,
     if not enemy or not IsEnemyNPC(api, enemy) then
         return {rows = {}, sourceLabel = sourceLabel, message = "Enemy is no longer available."}
     end
-    local enemyName = SafeCall(api, "UnitName", enemy)
-    if type(enemyName) ~= "string" or enemyName == "" then
-        enemyName = "Selected enemy"
-    end
+    local presentation = addon.EnemyPresentation(api, enemy)
+    local enemyName = presentation.name
     local enemyGUID = SafeCall(api, "UnitGUID", enemy)
     if type(enemyGUID) ~= "string" then enemyGUID = nil end
 
@@ -291,6 +317,9 @@ function addon.BuildEnemySnapshot(api, settings, enemy, sourceLabel, sourceName,
     return {
         rows = ranked,
         enemyName = enemyName,
+        nativeName = presentation.nativeName,
+        marker = presentation.marker,
+        nativeMarker = presentation.nativeMarker,
         enemyToken = enemy,
         enemyKey = enemyGUID or (enemy .. ":" .. enemyName),
         sourceLabel = sourceLabel,
@@ -331,6 +360,11 @@ function addon.VisibleRows(snapshot, capacity, offset)
     end
     if aggro then rows[#rows + 1] = aggro end
     if own then rows[#rows + 1] = own end
+    -- Pinning controls inclusion, never visual order. A confirmed holder
+    -- and our own row must retain their true position in the ranking.
+    if own or aggro then
+        table.sort(rows, function(left, right) return left.rank < right.rank end)
+    end
     return rows, offset, maximum
 end
 

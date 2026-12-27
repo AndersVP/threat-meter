@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1-dev
+- Fix single-target/inspection ordering: retained self and aggro-holder rows stay in true descending threat rank, including on overflowing pages.
+- Show real enemy names and client raid target icons (skull, cross, etc.) in the multi-target list and single-target heading. Restricted display-only values can be passed unchanged to supported native widgets; unavailable names/markers degrade safely. No internal nameplate IDs.
+- Prefer the current selected target alias when native identity confirms it matches an existing nameplate. Use readable native threat states (HIGH/LOW/AGGRO) when numeric percentages are unavailable; never invent numerical threat.
+- Simplify multi rows and avoid overlap with adjacent visible native meter windows when docking space allows.
+- Fixes based on owner live screenshots; mocked regression tests pass. New display paths need live validation.
+
 ## 0.2.0-dev
 - Adds optional multi-target overview through the existing native dropdown and Single/Multi controls in the same dockable panel.
 - Discovers up to 40 distinct admissible enemies from public visible nameplates and readable target aliases; no protected identities or reconstructed data.
