@@ -426,6 +426,7 @@ function addon.NormalizeSettings(saved)
     if type(saved.combatOnly) ~= "boolean" then saved.combatOnly = false end
     if type(saved.showPets) ~= "boolean" then saved.showPets = true end
     if type(saved.targetThreatBar) ~= "boolean" then saved.targetThreatBar = true end
+    if type(saved.targetFrameThreat) ~= "boolean" then saved.targetFrameThreat = true end
     if saved.viewMode ~= addon.View.Multi then saved.viewMode = addon.View.Single end
     if saved.overviewRole ~= addon.OverviewRole.Tank then saved.overviewRole = addon.OverviewRole.Personal end
     if type(saved.sourceMode) ~= "number" or not addon.SourceNames[saved.sourceMode] then saved.sourceMode = addon.Source.Target end

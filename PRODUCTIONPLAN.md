@@ -1,6 +1,6 @@
 # Threat Meter — Production Plan
 
-Version: 0.3.1-dev
+Version: 0.3.2-dev
 
 ## M0 — first playable
 - [x] Research Forever native threat API, including restricted values.
@@ -72,6 +72,14 @@ Version: 0.3.1-dev
 - [x] Mock tests cover title/style preservation, category restore, edit/minimize/second window, nameplate attachment and disappearance, selection switch, forbidden/hidden plate, rejected attachment, missing/restricted data, warnings, toggle and stopped polling.
 - [ ] Live verification: title alignment, font/color, no doubled letters or header bleed; switch categories/minimize/edit and check native controls, including multiple native windows and combat restrictions.
 - [ ] Live verification: nameplate offset, scaling, overlap with raid markers/cast bars, switching and disappearing targets, 100% threshold / confirmed AGGRO, missing threat state and out-of-combat hide. Confirm slash/checkbox preference and performance in party and raid.
+
+## M4.4 — v0.3.2-dev live feedback
+- [x] Owner screenshots confirm nameplate and title working; reduce nameplate height/spacing and saturation, add text-only primary target-frame indicator (independent of V/nameplates).
+- [x] Share a single personal threat state between both enabled displays; separate settings/toggles; preserve all previous settings and threshold behavior.
+- [x] Owner Swatter trace confirms secret-number conversion in native Menu.lua:999, MeasureExtents, execution tainted by ThreatMeter; persists after combat. Remove menu registration completely and replace with one small addon-owned action selector per existing native meter; retain native body and title, no new meter window. Defer mode selection until out of combat.
+- [x] Mock tests cover simultaneous displays, hidden/missing nameplate fallback, independent toggles, settings, zero hidden queries, target change/clear, menu API never invoked, selector cycling, native category restoration and owner-driven second-window creation.
+- [ ] Fully restart client and repeat opening native dropdown before, during and after combat with Threat active and inactive. Confirm Swatter no longer reports secret-coordinate errors. If it persists, capture a fresh stack (exact initial taint path is unproven).
+- [ ] Confirm the compact bar and target-frame text align at actual UI scales/mirrored layouts, nameplate-off and party/raid combat; check primary target label does not overlap native markers/indicators. Verify new selector location and native category action/return in second window. Live testing required before stable release.
 
 ## M5 — release readiness
 No more planned feature integrations. Verify and polish the live client, choose license and obtain owner approval before merging/publishing a stable release.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2-dev
+- Shrink and bring the personal nameplate bar closer to the selected enemy, with muted fills and a subtle fixed bronze edge.
+- Add lightweight threat text above the primary target unit frame so it remains visible without nameplates. Shared query, independently togglable, enabled by default.
+- Mitigate live Swatter-reported persistent native menu secret-coordinate taint by removing the Blizzard_Menu extension entirely. Use a small addon-owned Threat / Overview / Return action above each existing native meter; choose modes outside combat. No separate meter window and no native menu patch. Fully restart WoW after installing.
+- Three mocked suites pass; live menu safety, placement and visual polish still need validation.
+
 ## 0.3.1-dev
 - Correct duplicated native header lettering: use the existing native category FontString with Threat or Threat Overview and restore its stock text on exit. Preserve native font, color, background and controls; remove the duplicate overlay.
 - Add an optional combat-only personal threat bar above the actual selected hostile NPC's visible nameplate. Scaled percentage, shared warning thresholds, confirmed AGGRO and state-only fallbacks; no guessed percentages or extra window.
