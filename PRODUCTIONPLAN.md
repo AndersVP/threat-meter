@@ -1,6 +1,6 @@
 # Threat Meter — Production Plan
 
-Version: 0.1.1-dev
+Version: 0.1.2-dev
 
 ## M0 — first playable
 - [x] Research Forever native threat API, including restricted values.
@@ -31,5 +31,14 @@ Version: 0.1.1-dev
 - [ ] Check compact layout and docking in actual client at multiple UI scales, including screen edges.
 - [ ] Verify playability and performance during an actual party encounter and raid.
 
-## M3 — after live acceptance (v0.1.2+)
-Consider configurable thresholds, pet filtering, focus/tank target tracking and multi-target threat only if owner requests. Choose license and obtain release approval before publishing a stable release.
+## M3 — v0.1.2-dev combat awareness
+- [x] Add Target/Focus/Assigned tank modes; explicit main tank precedence and focused-assigned-tank disambiguation.
+- [x] Add native settings and slash fallback for mode, pet filtering and two thresholds, preserving prior saved preferences.
+- [x] Retain confirmed pet aggro header with pets hidden; pin single confirmed visible aggro holder and self when overflow occurs.
+- [x] Mocked selection, secret/missing roles, no-source fallback, pet aggro, warning boundaries, validated slider updates, full raid reachability, menu/docking and visibility fixtures pass.
+- [ ] Verify tracking modes against live focus changes, groups without assigned roles, multiple raid tanks, and role changes while healing.
+- [ ] Verify warning controls and visual markers at extreme threshold values; check native settings, relog and menu behavior.
+- [ ] Verify all prior v0.1.1 acceptance gates. Neither development stage has been accepted in-game.
+
+## M4 — potential v0.2.0
+Investigate multi-target threat and role-specific display only after live validation and owner approval. Do not infer threat from unavailable APIs. Choose license and obtain release approval before publishing a stable release.

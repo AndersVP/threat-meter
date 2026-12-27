@@ -13,7 +13,7 @@ local secret = setmetatable({}, {
 local function IsSecret(value) return rawequal(value, secret) end
 
 local units = {
-    player = {name = "Healer"}, party1 = {name = "Tank"},
+    player = {name = "Healer", friendly = true, player = true}, party1 = {name = "Tank", friendly = true, player = true, role = "TANK"},
     party2 = {name = "Mage"}, party3 = {name = "Rogue"},
     party4 = {name = "Hunter"}, partypet4 = {name = "Wolf"},
     target = {name = "Enemy", hostile = true}, targettarget = {name = "Other enemy", hostile = true}
@@ -28,6 +28,7 @@ local threats = {
 }
 local inRaid, groupSize, partySize = false, 5, 4
 local threatQueries = 0
+local lastQueriedEnemy
 local api = {
     issecretvalue = IsSecret,
     UnitExists = function(token) return units[token] ~= nil end,
@@ -37,13 +38,17 @@ local api = {
     UnitIsFriend = function(_, token) return units[token] and units[token].friendly == true end,
     UnitIsUnit = function(a,b) return a == b or (units[a] and units[b] and rawequal(units[a], units[b])) end,
     UnitName = function(token) return units[token] and units[token].name end,
+    UnitGUID = function(token) return units[token] and units[token].guid end,
+    UnitGroupRolesAssigned = function(token) return units[token] and units[token].role end,
+    GetPartyAssignment = function(role, token) return role == "MAINTANK" and units[token] and units[token].mainTank == true end,
     UnitClass = function(token) return "Priest", token == "player" and "PRIEST" or "WARRIOR" end,
     IsInRaid = function() return inRaid end,
     GetNumGroupMembers = function() return groupSize end,
     GetNumSubgroupMembers = function() return partySize end,
     UnitDetailedThreatSituation = function(unit, enemy)
         threatQueries = threatQueries + 1
-        assert(enemy == "target" or enemy == "targettarget", "enemy token")
+        assert(units[enemy] and units[enemy].hostile, "enemy token")
+        lastQueriedEnemy = enemy
         if threats[unit] then return table.unpack(threats[unit], 1, 5) end
     end
 }
@@ -56,10 +61,73 @@ assert(visible[4].token == "player" and visible[4].rank == 6, "own row pinned wi
 assert(snapshot.rows[6].classToken == "PRIEST", "readable class token")
 assert(visible[1].token == "party2" and offset == 0 and maximum == 2)
 local last = addon.VisibleRows(snapshot, 4, 99)
-assert(last[4].token == "player" and last[3].token == "partypet4", "last readable participant reachable")
+assert(last[4].token == "player" and last[3].token == "party1" and last[2].token == "partypet4", "tank and self pinned; last readable participant reachable")
 assert(addon.FormatPullPercent(snapshot.rows[1]) == "94%")
 assert(addon.FormatPullPercent(snapshot.rows[2]) == "AGGRO")
 assert(snapshot.total == 6, "includes accessible pet")
+
+-- Hide pets from ranking, but preserve confirmed pet aggro in the header.
+threats.party1[1], threats.partypet4[1] = false, true
+local playersOnly = addon.BuildSnapshot(api, {showPets = false})
+assert(playersOnly.total == 5 and playersOnly.aggroHolder == "Wolf (pet)" and not playersOnly.aggroRow)
+for _, row in ipairs(playersOnly.rows) do assert(not row.isPet) end
+threats.party1[1] = true
+assert(addon.BuildSnapshot(api).multipleHolders, "multiple reported holders are not arbitrarily selected")
+threats.partypet4[1] = false
+assert(addon.BuildSnapshot(api).aggroRow.token == "party1")
+
+-- Healer focus and assigned-tank tracking. Neither mode falls back to the
+-- selected target when its own target is unavailable or ambiguous.
+local focusMode, tankMode = {sourceMode = addon.Source.Focus}, {sourceMode = addon.Source.Tank}
+units.focus = units.party1
+units.focustarget = {name = "Focus enemy", hostile = true, guid = "focus-1"}
+units.party1target = {name = "Tank enemy", hostile = true, guid = "tank-1"}
+snapshot = addon.BuildSnapshot(api, focusMode)
+assert(snapshot.enemyToken == "focustarget" and snapshot.enemyKey == "focus-1" and snapshot.sourceLabel == "Focus")
+units.focus = {name = "Focused enemy", hostile = true, guid = secret}
+assert(addon.BuildSnapshot(api, focusMode).enemyToken == "focus", "direct hostile focus")
+units.focus = nil
+local beforeInvalid = threatQueries
+assert(addon.BuildSnapshot(api, focusMode).message:find("Set focus", 1, true))
+assert(threatQueries == beforeInvalid, "no fallback threat queries")
+snapshot = addon.BuildSnapshot(api, tankMode)
+assert(snapshot.enemyToken == "party1target" and snapshot.enemyName == "Tank enemy")
+units.party2.friendly, units.party2.role = true, "TANK"
+units.party2target = {name = "Second tank enemy", hostile = true}
+beforeInvalid = threatQueries
+assert(addon.BuildSnapshot(api, tankMode).message:find("Multiple tanks", 1, true))
+assert(threatQueries == beforeInvalid)
+units.focus = units.party2
+assert(addon.BuildSnapshot(api, tankMode).enemyToken == "party2target", "focus disambiguates assigned tanks")
+units.party1.mainTank = true
+assert(addon.BuildSnapshot(api, tankMode).enemyToken == "party1target", "explicit main tank takes precedence")
+units.party1.mainTank, units.party1.role, units.party2.role = nil, secret, nil
+beforeInvalid = threatQueries
+assert(addon.BuildSnapshot(api, tankMode).message:find("No readable tank", 1, true))
+assert(threatQueries == beforeInvalid, "restricted role is not guessed")
+units.party1.role = "TANK"
+units.party1target = nil
+assert(addon.BuildSnapshot(api, tankMode).message:find("no readable enemy", 1, true))
+units.focus, units.focustarget, units.party2target = nil, nil, nil
+
+-- Warning levels use only the readable scaled percent and explicit aggro.
+local warningSettings = addon.NormalizeSettings(nil)
+assert(warningSettings.warningAt == 80 and warningSettings.dangerAt == 95)
+assert(addon.WarningLevel({pullPercent = 79}, warningSettings) == "normal")
+assert(addon.WarningLevel({pullPercent = 80}, warningSettings) == "warning")
+assert(addon.WarningLevel({pullPercent = 95}, warningSettings) == "danger")
+assert(addon.WarningLevel({isTanking = true, pullPercent = 100}, warningSettings) == "aggro")
+assert(addon.WarningLevel({}, warningSettings) == "unavailable")
+addon.SetThreshold(warningSettings, "warningAt", 70)
+addon.SetThreshold(warningSettings, "dangerAt", 85)
+assert(addon.WarningLevel({pullPercent = 72}, warningSettings) == "warning")
+assert(addon.WarningLevel({pullPercent = 88}, warningSettings) == "danger")
+addon.SetThreshold(warningSettings, "warningAt", 100)
+assert(warningSettings.warningAt == 95 and warningSettings.dangerAt == 100, "warning adjusts danger")
+addon.SetThreshold(warningSettings, "dangerAt", 10)
+assert(warningSettings.warningAt == 5 and warningSettings.dangerAt == 10, "danger adjusts warning")
+local invalid = addon.NormalizeSettings({sourceMode = 99, showPets = 1, warningAt = 98, dangerAt = 50})
+assert(invalid.sourceMode == addon.Source.Target and invalid.showPets and invalid.warningAt == 45 and invalid.dangerAt == 50)
 
 units.target = {name = "Friendly tank", friendly = true, player = true}
 snapshot = addon.BuildSnapshot(api, 7)
@@ -101,6 +169,7 @@ local settings = addon.NormalizeSettings({enabled = false, combatOnly = true, x 
 assert(not settings.enabled and settings.combatOnly and settings.x == nil and settings.y == 10)
 assert(addon.NormalizeSettings(nil).enabled, "enabled by default")
 assert(settings.width == 325 and settings.visibleRows == 7 and settings.dockIndex == nil, "old saved settings migrate")
+assert(settings.sourceMode == addon.Source.Target and settings.showPets and settings.warningAt == 80 and settings.dangerAt == 95, "new settings defaults")
 local bounded = addon.NormalizeSettings({width = 900, visibleRows = -4, dockIndex = 99})
 assert(bounded.width == 650 and bounded.visibleRows == 3 and bounded.dockIndex == nil)
 assert(addon.NormalizeSettings({dockIndex = 2}).dockIndex == 2)
@@ -114,24 +183,27 @@ for index = 1, 40 do
     threats["raidpet" .. index] = {false, 0, index, 100, 1000 + index}
 end
 threats.player = {false, 0, 40, 100, 42}
+threats.raid40[1] = true
 threats.pet = {false, 0, 40, 100, 43}
 snapshot = addon.BuildSnapshot(api)
 assert(snapshot.total == 80 and #snapshot.rows == 80, "full 40-player raid with pets")
 local seen = {}
 for position = 0, 80 do
     local page, _, maximum = addon.VisibleRows(snapshot, 7, position)
-    assert(#page == 7 and page[7].token == "player", "self pinned while scrolling")
+    assert(#page == 7 and page[7].token == "player" and page[6].token == "raid40", "self and aggro holder pinned while scrolling")
     for _, row in ipairs(page) do seen[row.token] = true end
     if position == maximum then break end
 end
 local seenCount = 0
 for _ in pairs(seen) do seenCount = seenCount + 1 end
 assert(seenCount == 80, "every readable participant reachable")
+local filteredRaid = addon.BuildSnapshot(api, {showPets = false})
+assert(filteredRaid.total == 40 and #filteredRaid.rows == 40 and filteredRaid.aggroRow.token == "raid40")
 -- With no readable player data the whole viewport remains scrollable.
 threats.player = {secret, secret, secret, secret, secret}
 snapshot = addon.BuildSnapshot(api)
 local page, _, maxOffset = addon.VisibleRows(snapshot, 7, 100)
-assert(#page == 7 and maxOffset == 72 and page[7].rank == 79)
+assert(#page == 7 and maxOffset == 72 and page[6].rank == 79 and page[7].token == "raid40")
 groupSize = 3
 for index = 1, 40 do
     threats["raid" .. index] = nil
@@ -230,9 +302,9 @@ UnitAffectingCombat = function() return combat end
 InCombatLockdown = function() return combat end
 SlashCmdList = {}
 CWThreatMeterSettings = nil
-local getters, setters = {}, {}
+local getters, setters, controls, notifications = {}, {}, {}, {}
 Settings = {
-    VarType = {Boolean = "boolean"},
+    VarType = {Boolean = "boolean", Number = "number"},
     RegisterVerticalLayoutCategory = function(name)
         assert(name == "Threat Meter")
         return { GetID = function() return 111 end }
@@ -241,9 +313,18 @@ Settings = {
         getters[id], setters[id] = getter, setter
         return {id = id}
     end,
-    CreateCheckbox = function() end,
+    CreateCheckbox = function(_,setting) controls[setting.id] = "checkbox" end,
+    CreateControlTextContainer = function()
+        local options = {}
+        return {Add = function(_, value, label) options[value] = label end, GetData = function() return options end}
+    end,
+    CreateDropdown = function(_,setting,getOptions)
+        controls[setting.id] = getOptions()
+    end,
+    CreateSliderOptions = function(minimum, maximum, step) return {minimum = minimum, maximum = maximum, step = step} end,
+    CreateSlider = function(_,setting,options) controls[setting.id] = options end,
     RegisterAddOnCategory = function() live.category = true end,
-    NotifyUpdate = function() end,
+    NotifyUpdate = function(id) notifications[id] = true end,
     OpenToCategory = function(id) live.opened = id end,
 }
 assert(loadfile("ThreatMeter/UI.lua"))("ThreatMeter", addon)
@@ -256,6 +337,19 @@ local function Fire(event, argument)
 end
 Fire("ADDON_LOADED", "ThreatMeter")
 assert(live.category and SLASH_CWTHREATMETER1 == "/threatmeter")
+assert(controls.CWThreatMeter_ShowPets == "checkbox")
+assert(controls.CWThreatMeter_SourceMode[addon.Source.Focus] == "Focus")
+assert(controls.CWThreatMeter_WarningAt.step == 5 and controls.CWThreatMeter_DangerAt.maximum == 100)
+setters.CWThreatMeter_WarningAt(65)
+setters.CWThreatMeter_DangerAt(85)
+assert(getters.CWThreatMeter_WarningAt() == 65 and getters.CWThreatMeter_DangerAt() == 85)
+setters.CWThreatMeter_WarningAt(95)
+assert(getters.CWThreatMeter_DangerAt() == 100 and notifications.CWThreatMeter_DangerAt)
+setters.CWThreatMeter_DangerAt(75)
+assert(getters.CWThreatMeter_WarningAt() == 70 and notifications.CWThreatMeter_WarningAt)
+setters.CWThreatMeter_ShowPets(false)
+assert(not getters.CWThreatMeter_ShowPets())
+setters.CWThreatMeter_ShowPets(true)
 assert(eventFrame.events.ADDON_LOADED, "waits for the menu API")
 Menu = {ModifyMenu = function(tag, callback)
     assert(tag == "MENU_DAMAGE_METER_WINDOW_TRACKED_TYPE")
@@ -278,7 +372,37 @@ threats.player = {false, 0, 40, 45, 400}
 threats.raid2 = {true, 3, 100, 100, 1000}
 Fire("PLAYER_TARGET_CHANGED")
 assert(window.height == 108 + 2 * 25, "populated rows rendered")
+-- Settings/commands drive the live query source. Selected target changes do
+-- not change the enemy while following focus.
+units.focus = {name = "Focus mob", hostile = true, guid = "focus-live"}
+setters.CWThreatMeter_SourceMode(addon.Source.Focus)
+assert(lastQueriedEnemy == "focus")
+Fire("PLAYER_TARGET_CHANGED")
+assert(lastQueriedEnemy == "focus")
+units.focus = nil
+local beforeNoFocus = threatQueries
+Fire("PLAYER_FOCUS_CHANGED")
+assert(threatQueries == beforeNoFocus)
+setters.CWThreatMeter_SourceMode(addon.Source.Target)
+assert(lastQueriedEnemy == "target")
+units.raid2.friendly, units.raid2.role = true, "TANK"
+units.raid2target = {name = "Raid tank enemy", hostile = true}
+setters.CWThreatMeter_SourceMode(addon.Source.Tank)
+assert(lastQueriedEnemy == "raid2target")
+setters.CWThreatMeter_SourceMode(addon.Source.Target)
+
 local command = SlashCmdList.CWTHREATMETER
+command("tank")
+assert(lastQueriedEnemy == "raid2target")
+command("target")
+assert(lastQueriedEnemy == "target")
+command("pets")
+assert(not CWThreatMeterSettings.showPets)
+command("pets")
+assert(CWThreatMeterSettings.showPets)
+command("warning 60")
+command("danger 80")
+assert(CWThreatMeterSettings.warningAt == 60 and CWThreatMeterSettings.dangerAt == 80)
 submenu.children["Show docked"].callback()
 assert(CWThreatMeterSettings.dockIndex == 1 and window.point[1] == "TOPLEFT" and window.point[5] == 396)
 nativeBottom = 420
@@ -337,4 +461,4 @@ command("options")
 assert(live.opened == 111)
 command("reset")
 assert(CWThreatMeterSettings.x == nil and CWThreatMeterSettings.y == nil)
-print("PASS: core, 40-player raid + pets, scroll/pin, menu/docking, resizing, settings, visibility and secret-value fixtures")
+print("PASS: 40-player raid, pet filtering, focus/tank tracking, warnings, pinned rows, scroll, native settings/menu, docking and restricted values")

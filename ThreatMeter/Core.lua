@@ -36,15 +36,15 @@ local function IsEnemyNPC(api, unit)
         and SafeCall(api, "UnitIsDeadOrGhost", unit) ~= true
 end
 
--- Healers can keep a party member selected and watch that member's enemy.
-function addon.SelectEnemy(api)
-    if IsEnemyNPC(api, "target") then
-        return "target"
-    end
-    if SafeCall(api, "UnitExists", "target") == true
-        and SafeCall(api, "UnitIsFriend", "player", "target") == true
-        and IsEnemyNPC(api, "targettarget") then
-        return "targettarget"
+addon.Source = { Target = 1, Focus = 2, Tank = 3 }
+addon.SourceNames = { "Target", "Focus", "Tank" }
+
+local function ResolveEnemy(api, unit)
+    if IsEnemyNPC(api, unit) then return unit end
+    if SafeCall(api, "UnitExists", unit) == true
+        and SafeCall(api, "UnitIsFriend", "player", unit) == true
+        and IsEnemyNPC(api, unit .. "target") then
+        return unit .. "target"
     end
     return nil
 end
@@ -109,6 +109,47 @@ function addon.CollectGroupUnits(api)
     return units
 end
 
+-- Resolve only explicit, readable assignments. Do not guess the tank from
+-- class, current threat, or the first raid member. A focused assigned tank
+-- can disambiguate a raid with multiple tanks.
+local function FindAssignedTank(api, units)
+    local mainTanks, tanks = {}, {}
+    for _, unit in ipairs(units) do
+        if not unit.isPet then
+            local main = SafeCall(api, "GetPartyAssignment", "MAINTANK", unit.token, true) == true
+            local role = SafeCall(api, "UnitGroupRolesAssigned", unit.token)
+            if main then mainTanks[#mainTanks + 1] = unit end
+            if main or role == "TANK" then tanks[#tanks + 1] = unit end
+        end
+    end
+    if #mainTanks == 1 then return mainTanks[1] end
+    if #tanks == 1 then return tanks[1] end
+    if #tanks > 1 then
+        for _, tank in ipairs(tanks) do
+            if SafeCall(api, "UnitIsUnit", tank.token, "focus") == true then return tank end
+        end
+        return nil, "Multiple tanks assigned. Focus a tank or use Focus tracking."
+    end
+    return nil, "No readable tank assignment. Set a focus or assign a tank."
+end
+
+-- The selected source is intentional: never silently switch to another
+-- enemy when a focus or tank disappears.
+function addon.SelectEnemy(api, mode, units)
+    mode = mode or addon.Source.Target
+    if mode == addon.Source.Focus then
+        return ResolveEnemy(api, "focus"), "Focus",
+            "Set focus to an enemy or a friendly player fighting one."
+    elseif mode == addon.Source.Tank then
+        local tank, reason = FindAssignedTank(api, units or addon.CollectGroupUnits(api))
+        if not tank then return nil, "Tank", reason end
+        local enemy = ResolveEnemy(api, tank.token)
+        return enemy, "Tank", "Assigned tank has no readable enemy target.", tank.name
+    end
+    return ResolveEnemy(api, "target"), "Target",
+        "Select an enemy or a friendly player fighting one."
+end
+
 function addon.ReadThreat(api, unit, enemy)
     if type(api.UnitDetailedThreatSituation) ~= "function" then
         return nil, "unavailable"
@@ -160,31 +201,48 @@ end
 
 -- Rank by actual readable threat. The tank may not have the largest value.
 -- Scaled percentages indicate the client-defined aggro threshold, not raw share.
-function addon.BuildSnapshot(api)
-    local enemy = addon.SelectEnemy(api)
+function addon.BuildSnapshot(api, settings)
+    -- Accept an omitted settings table for pure core fixtures and safe defaults.
+    settings = type(settings) == "table" and settings or {}
+    local mode = settings.sourceMode or addon.Source.Target
+    local units
+    if mode == addon.Source.Tank then units = addon.CollectGroupUnits(api) end
+    local enemy, sourceLabel, selectionMessage, sourceName = addon.SelectEnemy(api, mode, units)
     if not enemy then
-        return { rows = {}, message = "Select an enemy or a friendly player fighting one." }
+        return { rows = {}, sourceLabel = sourceLabel, sourceName = sourceName, message = selectionMessage }
     end
     local enemyName = SafeCall(api, "UnitName", enemy)
     if type(enemyName) ~= "string" or enemyName == "" then
         enemyName = "Selected enemy"
     end
+    local enemyGUID = SafeCall(api, "UnitGUID", enemy)
+    if type(enemyGUID) ~= "string" then enemyGUID = nil end
 
     local ranked, restrictedCount, unavailableCount = {}, 0, 0
-    local ownRow, aggroHolder = nil, nil
-    for _, unit in ipairs(addon.CollectGroupUnits(api)) do
+    local ownRow, aggroRow, confirmedHolders = nil, nil, 0
+    for _, unit in ipairs(units or addon.CollectGroupUnits(api)) do
         local row, reason = addon.ReadThreat(api, unit, enemy)
         if row then
-            ranked[#ranked + 1] = row
-            if row.partial then restrictedCount = restrictedCount + 1 end
-            if row.isPlayer then ownRow = row end
-            if row.isTanking == true then aggroHolder = row.name end
-        elseif reason == "restricted" then
-            restrictedCount = restrictedCount + 1
-        elseif reason == "unavailable" then
-            unavailableCount = unavailableCount + 1
+            -- A hidden pet can still hold aggro. Inspect its readable status
+            -- for the header, but leave it out of the visible player ranking.
+            if row.isTanking == true then
+                confirmedHolders = confirmedHolders + 1
+                aggroRow = row
+            end
+            if not row.isPet or settings.showPets ~= false then
+                ranked[#ranked + 1] = row
+                if row.partial then restrictedCount = restrictedCount + 1 end
+                if row.isPlayer then ownRow = row end
+            end
+        elseif not unit.isPet or settings.showPets ~= false then
+            if reason == "restricted" then
+                restrictedCount = restrictedCount + 1
+            elseif reason == "unavailable" then
+                unavailableCount = unavailableCount + 1
+            end
         end
     end
+    if confirmedHolders ~= 1 then aggroRow = nil end
     table.sort(ranked, function(left, right)
         if left.rawThreat == right.rawThreat then
             return left.token < right.token
@@ -204,15 +262,26 @@ function addon.BuildSnapshot(api)
             message = "Threat values are restricted by the game."
         elseif unavailableCount > 0 then
             message = "Threat API is unavailable."
+        elseif aggroRow and aggroRow.isPet and settings.showPets == false then
+            message = "Only a pet has confirmed aggro; pets are hidden."
         else
             message = "No threat data yet. Engage the enemy."
         end
+    end
+    local visibleAggroRow = aggroRow
+    if visibleAggroRow and visibleAggroRow.isPet and settings.showPets == false then
+        visibleAggroRow = nil
     end
     return {
         rows = ranked,
         enemyName = enemyName,
         enemyToken = enemy,
-        aggroHolder = aggroHolder,
+        enemyKey = enemyGUID or (enemy .. ":" .. enemyName),
+        sourceLabel = sourceLabel,
+        sourceName = sourceName,
+        aggroHolder = aggroRow and aggroRow.name,
+        multipleHolders = confirmedHolders > 1,
+        aggroRow = visibleAggroRow,
         total = #ranked,
         restrictedCount = restrictedCount,
         unavailableCount = unavailableCount,
@@ -221,29 +290,31 @@ function addon.BuildSnapshot(api)
     }
 end
 
--- Keep the full sorted snapshot. Only the visible slice is limited. When
--- scrolling is needed, reserve one row for the player, excluding that row
--- from the scrolling list so every other participant is reachable.
+-- When scrolling is needed keep both self and the confirmed aggro holder
+-- reachable. Pinned rows are excluded from the scrolling slice, preserving
+-- the rank numbers and preventing duplication or inaccessible entries.
 function addon.VisibleRows(snapshot, capacity, offset)
     local ranked = snapshot.rows or {}
     capacity = math.max(1, math.floor(capacity))
     if #ranked <= capacity then return ranked, 0, 0 end
-    local pin = snapshot.ownRow
-    if capacity < 2 then pin = nil end
-    local slots = capacity - (pin and 1 or 0)
-    local scrollable = #ranked - (pin and 1 or 0)
+    local own = capacity >= 2 and snapshot.ownRow or nil
+    local aggro = capacity >= 3 and snapshot.aggroRow or nil
+    if aggro == own then aggro = nil end
+    local slots = capacity - (own and 1 or 0) - (aggro and 1 or 0)
+    local scrollable = #ranked - (own and 1 or 0) - (aggro and 1 or 0)
     local maximum = math.max(0, scrollable - slots)
     offset = math.max(0, math.min(maximum, math.floor(offset or 0)))
     local rows, position = {}, 0
     for _, row in ipairs(ranked) do
-        if row ~= pin then
+        if row ~= own and row ~= aggro then
             if position >= offset and #rows < slots then
                 rows[#rows + 1] = row
             end
             position = position + 1
         end
     end
-    if pin then rows[#rows + 1] = pin end
+    if aggro then rows[#rows + 1] = aggro end
+    if own then rows[#rows + 1] = own end
     return rows, offset, maximum
 end
 
@@ -258,6 +329,41 @@ local function Bounded(value, fallback, minimum, maximum)
     return math.max(minimum, math.min(maximum, math.floor(value + 0.5)))
 end
 
+addon.DefaultWarning, addon.DefaultDanger = 80, 95
+
+local function Threshold(value, fallback, minimum, maximum)
+    if type(value) ~= "number" or value ~= value or math.abs(value) == math.huge then
+        return fallback
+    end
+    return math.max(minimum, math.min(maximum, math.floor(value / 5 + 0.5) * 5))
+end
+
+-- Keep a five-point gap. Honor the requested slider value; if it crosses
+-- the other threshold, move the other one so the native UI stays truthful.
+function addon.SetThreshold(saved, key, value)
+    if key == "warningAt" then
+        saved.warningAt = Threshold(value, saved.warningAt, 5, 95)
+        if saved.warningAt >= saved.dangerAt then
+            saved.dangerAt = saved.warningAt + 5
+            return "dangerAt"
+        end
+    elseif key == "dangerAt" then
+        saved.dangerAt = Threshold(value, saved.dangerAt, 10, 100)
+        if saved.dangerAt <= saved.warningAt then
+            saved.warningAt = saved.dangerAt - 5
+            return "warningAt"
+        end
+    end
+end
+
+function addon.WarningLevel(row, saved)
+    if row.isTanking == true then return "aggro" end
+    if row.pullPercent == nil then return "unavailable" end
+    if row.pullPercent >= (saved.dangerAt or addon.DefaultDanger) then return "danger" end
+    if row.pullPercent >= (saved.warningAt or addon.DefaultWarning) then return "warning" end
+    return "normal"
+end
+
 function addon.FormatPullPercent(row)
     if row.isTanking == true then return "AGGRO" end
     if row.pullPercent == nil then return "—" end
@@ -268,6 +374,11 @@ function addon.NormalizeSettings(saved)
     if type(saved) ~= "table" then saved = {} end
     if type(saved.enabled) ~= "boolean" then saved.enabled = true end
     if type(saved.combatOnly) ~= "boolean" then saved.combatOnly = false end
+    if type(saved.showPets) ~= "boolean" then saved.showPets = true end
+    if type(saved.sourceMode) ~= "number" or not addon.SourceNames[saved.sourceMode] then saved.sourceMode = addon.Source.Target end
+    saved.warningAt = Threshold(saved.warningAt, addon.DefaultWarning, 5, 95)
+    saved.dangerAt = Threshold(saved.dangerAt, addon.DefaultDanger, 10, 100)
+    if saved.warningAt >= saved.dangerAt then saved.warningAt = saved.dangerAt - 5 end
     saved.width = Bounded(saved.width, addon.DefaultWidth, addon.MinWidth, addon.MaxWidth)
     saved.visibleRows = Bounded(saved.visibleRows, addon.DefaultRows, addon.MinRows, addon.MaxRows)
     if type(saved.dockIndex) ~= "number" or saved.dockIndex ~= math.floor(saved.dockIndex)

@@ -3,6 +3,7 @@ local addonName, addon = ...
 local frame = CreateFrame("Frame")
 local window, settings
 local menuRegistered = false
+local lastEnemyKey, lastSourceMode
 local elapsedSinceUpdate = 0
 local api = {
     issecretvalue = issecretvalue,
@@ -13,6 +14,9 @@ local api = {
     UnitIsFriend = UnitIsFriend,
     UnitIsUnit = UnitIsUnit,
     UnitName = UnitName,
+    UnitGUID = UnitGUID,
+    UnitGroupRolesAssigned = UnitGroupRolesAssigned,
+    GetPartyAssignment = GetPartyAssignment,
     UnitClass = UnitClass,
     IsInRaid = IsInRaid,
     GetNumGroupMembers = GetNumGroupMembers,
@@ -26,7 +30,11 @@ end
 
 local function Refresh()
     if not window or not window:IsShown() then return end
-    local snapshot = addon.BuildSnapshot(api)
+    local snapshot = addon.BuildSnapshot(api, settings)
+    if snapshot.enemyKey ~= lastEnemyKey or settings.sourceMode ~= lastSourceMode then
+        window:ResetScroll()
+    end
+    lastEnemyKey, lastSourceMode = snapshot.enemyKey, settings.sourceMode
     window:Render(snapshot)
     elapsedSinceUpdate = 0
 end
@@ -69,6 +77,24 @@ local function HandleCommand(message)
         SetEnabled(true)
     elseif command == "hide" or command == "off" then
         SetEnabled(false)
+    elseif command == "target" or command == "focus" or command == "tank" then
+        settings.sourceMode = command == "target" and addon.Source.Target
+            or command == "focus" and addon.Source.Focus or addon.Source.Tank
+        ApplyVisibility()
+        pcall(addon.RefreshSettings, Settings)
+        PrintMessage("Tracking: " .. addon.SourceNames[settings.sourceMode] .. ".")
+    elseif command == "pets" then
+        settings.showPets = not settings.showPets
+        window:ResetScroll()
+        ApplyVisibility()
+        pcall(addon.RefreshSettings, Settings)
+        PrintMessage("Pets: " .. (settings.showPets and "shown" or "hidden") .. ".")
+    elseif command:match("^warning%s+%d+$") or command:match("^danger%s+%d+$") then
+        local kind, number = command:match("^(%a+)%s+(%d+)$")
+        addon.SetThreshold(settings, kind == "warning" and "warningAt" or "dangerAt", tonumber(number))
+        ApplyVisibility()
+        pcall(addon.RefreshSettings, Settings)
+        PrintMessage("Warning " .. settings.warningAt .. "%; danger " .. settings.dangerAt .. "%.")
     elseif command == "float" then
         window:Float()
         SetEnabled(true)
@@ -84,15 +110,20 @@ local function HandleCommand(message)
     elseif command == "status" then
         PrintMessage("Enabled: " .. (settings.enabled and "yes" or "no")
             .. "; combat only: " .. (settings.combatOnly and "yes" or "no")
-            .. "; dock: " .. (settings.dockIndex and tostring(settings.dockIndex) or "floating") .. ".")
+            .. "; dock: " .. (settings.dockIndex and tostring(settings.dockIndex) or "floating")
+            .. "; tracking: " .. addon.SourceNames[settings.sourceMode]
+            .. "; pets: " .. (settings.showPets and "shown" or "hidden")
+            .. "; warning/danger: " .. settings.warningAt .. "%/" .. settings.dangerAt .. "%.")
     else
-        PrintMessage("Commands: /threatmeter show | hide | toggle | float | reset | options | status")
+        PrintMessage("Commands: /threatmeter show | hide | toggle | float | reset | options | status | target | focus | tank | pets | warning <percent> | danger <percent>")
     end
 end
 
 frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 frame:RegisterEvent("PLAYER_TARGET_CHANGED")
+frame:RegisterEvent("PLAYER_FOCUS_CHANGED")
+frame:RegisterEvent("PLAYER_ROLES_ASSIGNED")
 frame:RegisterEvent("GROUP_ROSTER_UPDATE")
 frame:RegisterEvent("PLAYER_REGEN_DISABLED")
 frame:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -121,7 +152,10 @@ frame:SetScript("OnEvent", function(self, event, loadedAddonName)
             TryRegisterMenu()
             if menuRegistered then self:UnregisterEvent("ADDON_LOADED") end
         end
-        if event == "PLAYER_TARGET_CHANGED" then window:ResetScroll() end
+        if (event == "PLAYER_TARGET_CHANGED" and settings.sourceMode == addon.Source.Target)
+            or (event == "PLAYER_FOCUS_CHANGED" and settings.sourceMode == addon.Source.Focus) then
+            window:ResetScroll()
+        end
         ApplyVisibility()
     end
 end)
