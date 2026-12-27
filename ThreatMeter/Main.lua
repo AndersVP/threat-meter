@@ -1,7 +1,7 @@
 -- Coalesce updates while visible; no polling or threat collection while hidden.
 local addonName, addon = ...
 local frame = CreateFrame("Frame")
-local window, settings, activeMeter
+local window, settings, activeMeter, targetBar
 local menuRegistered = false
 local lastEnemyKey, lastSourceMode, lastView
 local inspected, clickRows, inspectionNotice = nil, {}, nil
@@ -20,6 +20,7 @@ local api = {
     UnitGUID = UnitGUID,
     UnitAffectingCombat = UnitAffectingCombat,
     GetNamePlates = C_NamePlate and C_NamePlate.GetNamePlates,
+    GetNamePlateForUnit = C_NamePlate and C_NamePlate.GetNamePlateForUnit,
     UnitGroupRolesAssigned = UnitGroupRolesAssigned,
     GetPartyAssignment = GetPartyAssignment,
     UnitClass = UnitClass,
@@ -76,11 +77,15 @@ local function ApplyVisibility()
     if not settings or not window then return end
     local visible = activeMeter and settings.enabled and addon.NativeMeterVisible(activeMeter)
         and (not settings.combatOnly or addon.SafeCall(api, "UnitAffectingCombat", "player") == true)
-    window:SetThreatVisible(visible == true)
-    if visible then
-        window:UpdateHeader(settings.viewMode)
-        Refresh()
+    if visible and not window:UpdateHeader(settings.viewMode) then
+        window:Detach()
+        activeMeter = nil
+        inspected, clickRows, inspectionNotice = nil, {}, nil
+        PrintMessage("Native title is unavailable. The stock meter was restored.")
+        return
     end
+    window:SetThreatVisible(visible == true)
+    if visible then Refresh() end
 end
 
 local function LeaveNativeMeter(native)
@@ -183,6 +188,11 @@ local function HandleCommand(message)
         settings.overviewRole = command == "control" and addon.OverviewRole.Tank or addon.OverviewRole.Personal
         SetView(addon.View.Multi)
         pcall(addon.RefreshSettings, Settings)
+    elseif command == "bar" then
+        settings.targetThreatBar = not settings.targetThreatBar
+        if targetBar then targetBar:Sync(true) end
+        pcall(addon.RefreshSettings, Settings)
+        PrintMessage("Target nameplate threat bar: " .. (settings.targetThreatBar and "on" or "off") .. ".")
     elseif command == "pets" then
         settings.showPets = not settings.showPets
         window:ResetScroll()
@@ -192,6 +202,7 @@ local function HandleCommand(message)
     elseif command:match("^warning%s+%d+$") or command:match("^danger%s+%d+$") then
         local kind, number = command:match("^(%a+)%s+(%d+)$")
         addon.SetThreshold(settings, kind == "warning" and "warningAt" or "dangerAt", tonumber(number))
+        if targetBar then targetBar:Sync(true) end
         ApplyVisibility()
         pcall(addon.RefreshSettings, Settings)
         PrintMessage("Warning " .. settings.warningAt .. "%; danger " .. settings.dangerAt .. "%.")
@@ -210,10 +221,11 @@ local function HandleCommand(message)
             .. "; native window: " .. (activeMeter and tostring(activeMeter.index) or "none")
             .. "; view: " .. (settings.viewMode == addon.View.Multi and "multiple" or "single")
             .. "; tracking: " .. addon.SourceNames[settings.sourceMode]
+            .. "; target bar: " .. (settings.targetThreatBar and "on" or "off")
             .. "; pets: " .. (settings.showPets and "shown" or "hidden")
             .. "; warning/danger: " .. settings.warningAt .. "%/" .. settings.dangerAt .. "%.")
     else
-        PrintMessage("Commands: /threatmeter show | hide | toggle | options | status | target | focus | tank | single | multi | personal | control | pets | warning <percent> | danger <percent>")
+        PrintMessage("Commands: /threatmeter show | hide | toggle | options | status | target | focus | tank | single | multi | personal | control | bar | pets | warning <percent> | danger <percent>")
     end
 end
 
@@ -240,10 +252,14 @@ frame:SetScript("OnEvent", function(self, event, loadedAddonName)
             elapsedSinceUpdate = elapsedSinceUpdate + elapsed
             if elapsedSinceUpdate >= 0.5 then Refresh() end
         end)
+        -- Own bar controller is independent of native window visibility.
+        local ok, controller = pcall(addon.CreateTargetBar, api, settings, frame)
+        if ok then targetBar = controller end
         SLASH_CWTHREATMETER1 = "/threatmeter"
         SlashCmdList.CWTHREATMETER = HandleCommand
         local success, registered = pcall(addon.RegisterSettings, Settings, settings, function()
             if not settings.enabled then LeaveNativeMeter() end
+            if targetBar then targetBar:Sync(true) end
             ApplyVisibility()
         end)
         if not success or not registered then
@@ -255,6 +271,18 @@ frame:SetScript("OnEvent", function(self, event, loadedAddonName)
         TryRegisterMenu()
         if menuRegistered then self:UnregisterEvent("ADDON_LOADED") end
     elseif window then
+        -- Run before the multi-view coalescing paths can return early.
+        if targetBar then
+            if event == "NAME_PLATE_UNIT_ADDED" or event == "NAME_PLATE_UNIT_REMOVED" then
+                targetBar:NameplateChanged(event, loadedAddonName)
+            elseif event == "PLAYER_ENTERING_WORLD" then
+                targetBar:Reset()
+                targetBar:Sync(true)
+            elseif event == "PLAYER_TARGET_CHANGED" or event == "PLAYER_REGEN_DISABLED"
+                or event == "PLAYER_REGEN_ENABLED" then
+                targetBar:Sync(true)
+            end
+        end
         if event == "NAME_PLATE_UNIT_ADDED" or event == "NAME_PLATE_UNIT_REMOVED" then
             -- Do not query on each nameplate event; the next visible tick
             -- refreshes. Invalidate slot-only identity before another click.

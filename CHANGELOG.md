@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1-dev
+- Correct duplicated native header lettering: use the existing native category FontString with Threat or Threat Overview and restore its stock text on exit. Preserve native font, color, background and controls; remove the duplicate overlay.
+- Add an optional combat-only personal threat bar above the actual selected hostile NPC's visible nameplate. Scaled percentage, shared warning thresholds, confirmed AGGRO and state-only fallbacks; no guessed percentages or extra window.
+- New Target nameplate threat bar preference defaults on, independent of the meter view. Toggle at AddOns settings or /threatmeter bar.
+- All three mocked fixture suites pass; live client typography and nameplate attachment/placement still require playtesting.
+
 ## 0.3.0-dev
 - In-place native-window presentation adapter: Threat > Single target / Multiple targets. No automatic, floating or adjacent addon window. Use native Create New Window first to display threat beside another meter.
 - Native category selection restores the actual stock view, no changes to native enum, data provider, saved category or controls. One active threat view; minimization, edit mode, noninteractive mode and window deletion observed through safe native post-hooks.

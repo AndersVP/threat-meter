@@ -76,18 +76,6 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
     background:SetColorTexture(0.055, 0.047, 0.038, 1)
     if frame.SetIgnoreParentAlpha then frame:SetIgnoreParentAlpha(true) end
 
-    local heading = CreateFrame("Frame", nil, UIParent)
-    heading:Hide()
-    heading:EnableMouse(false)
-    if heading.SetIgnoreParentAlpha then heading:SetIgnoreParentAlpha(true) end
-    local headingBackground = heading:CreateTexture(nil, "BACKGROUND")
-    headingBackground:SetAllPoints()
-    headingBackground:SetColorTexture(0.12, 0.095, 0.06, 1)
-    local headingText = heading:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    headingText:SetAllPoints()
-    headingText:SetJustifyH("LEFT")
-    headingText:SetTextColor(0.95, 0.8, 0.44)
-
     local back = CreateFrame("Button", nil, frame)
     back:SetSize(43, 17)
     back:SetPoint("TOPRIGHT", -GAP, -3)
@@ -186,14 +174,34 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
 
     local snapshot, offset, maximum = nil, 0, 0
     local rendering, record = false, nil
+    local originalTitle, displayedTitle
+    local titleAPI = {issecretvalue=issecretvalue}
+
+    local function ReadNativeTitle()
+        if not record or type(record.typeName.GetText) ~= "function" then return nil end
+        local ok, value = pcall(record.typeName.GetText, record.typeName)
+        if ok and addon.Readable(titleAPI, value, "string") then return value end
+    end
+
+    local function RestoreNativeTitle()
+        -- A native category change has already written its own new title
+        -- when the secure post-hook fires. Never replace that newer text.
+        if record and displayedTitle and originalTitle
+            and ReadNativeTitle() == displayedTitle then
+            local ok = pcall(record.typeName.SetText, record.typeName, originalTitle)
+            if not ok then return false end
+        end
+        originalTitle, displayedTitle = nil, nil
+        return true
+    end
 
     function frame:Attach(nextRecord)
         -- Only addon-owned widgets are reparented and anchored. The
         -- opaque body masks the existing native list; no native frame's
         -- visibility, position, scripts, or data are modified.
         self:Hide()
-        heading:Hide()
         record = nextRecord
+        originalTitle, displayedTitle = nil, nil
         self:SetParent(record.container)
         self:ClearAllPoints()
         self:SetPoint("TOPLEFT", record.header, "BOTTOMLEFT", 0, 0)
@@ -201,17 +209,12 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
         -- Above the native list, but still on this native window's strata.
         self:SetFrameStrata(record.native:GetFrameStrata())
         self:SetFrameLevel(record.container:GetFrameLevel() + 40)
-        heading:SetParent(record.dropdown)
-        heading:ClearAllPoints()
-        heading:SetAllPoints(record.typeName)
-        heading:SetFrameStrata(record.native:GetFrameStrata())
-        heading:SetFrameLevel(record.dropdown:GetFrameLevel() + 5)
         offset, snapshot, rendering = 0, nil, false
     end
 
     function frame:Detach()
         self:Hide()
-        heading:Hide()
+        RestoreNativeTitle()
         record, snapshot, offset, rendering = nil, nil, 0, false
     end
 
@@ -220,10 +223,9 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
         if visible then
             self:EnableMouse(addon.NativeMeterInteractive(record))
             self:EnableMouseWheel(addon.NativeMeterInteractive(record))
-            heading:Show()
             self:Show()
         else
-            heading:Hide()
+            RestoreNativeTitle()
             self:Hide()
         end
     end
@@ -233,7 +235,17 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
     end
 
     function frame:UpdateHeader(view)
-        headingText:SetText(view == addon.View.Multi and "Threat · Multi" or "Threat · Single")
+        -- One temporary presentation-only change to the actual native
+        -- fontstring, rather than a second label drawn on top. Preserve
+        -- Blizzard's font, color, anchoring, and native background.
+        local current = ReadNativeTitle()
+        if not current or not record or type(record.typeName.SetText) ~= "function" then return false end
+        local wanted = view == addon.View.Multi and "Threat Overview" or "Threat"
+        if current == displayedTitle and current == wanted then return true end
+        if current ~= displayedTitle then originalTitle = current end
+        local ok = pcall(record.typeName.SetText, record.typeName, wanted)
+        if ok then displayedTitle = wanted end
+        return ok
     end
 
     local function Render(self, nextSnapshot)

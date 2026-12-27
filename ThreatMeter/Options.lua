@@ -5,6 +5,7 @@ local settingIDs = {
     enabled = "CWThreatMeter_Enabled",
     combatOnly = "CWThreatMeter_CombatOnly",
     showPets = "CWThreatMeter_ShowPets",
+    targetThreatBar = "CWThreatMeter_TargetThreatBar",
     sourceMode = "CWThreatMeter_SourceMode",
     warningAt = "CWThreatMeter_WarningAt",
     dangerAt = "CWThreatMeter_DangerAt",
@@ -41,6 +42,8 @@ function addon.RegisterSettings(api, saved, onChanged)
     end
     AddCheckbox("enabled", "Enable threat view", true, "Allow Threat in an existing native damage meter. Select it from the meter's category menu.")
     AddCheckbox("combatOnly", "Only show during combat", false, "Temporarily return to the native category outside combat.")
+    AddCheckbox("targetThreatBar", "Target nameplate threat bar", true,
+        "Show your own threat above the selected hostile creature during combat. Works independently of the native meter view. Enemy nameplates must be visible.")
     AddCheckbox("showPets", "Show pets", true, "Include pets in the ranking. A confirmed pet aggro holder can still appear in the header.")
 
     -- The modern Forever settings API supports dropdowns and sliders. If

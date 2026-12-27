@@ -1,6 +1,6 @@
 # Threat Meter — Production Plan
 
-Version: 0.3.0-dev
+Version: 0.3.1-dev
 
 ## M0 — first playable
 - [x] Research Forever native threat API, including restricted values.
@@ -65,6 +65,13 @@ Version: 0.3.0-dev
 - [x] Mock tests cover initially hidden view, missing native window, both modes, switching back, second existing native slot, minimized/hidden/edit/noninteractive modes, native title and type untouched, marker/state/rank/scroll/inspection regressions.
 - [ ] Live compatibility: title masking, body alignment and stock content not bleeding through, native menus still clickable, category restoration, edit/resize handling, second native window and combat lockdown/taint. Verify in actual 1.60.1 before stable publication.
 - [ ] One active threat view at a time; choosing Threat again after reload is intentional. Check secondary native resize handle; use stock view temporarily for resizing if needed.
+
+## M4.3 — v0.3.1-dev visual correction and selected-target threat bar
+- [x] Owner reports differing title typography/color and overlapping lettering in native Threat view; replace the heading overlay with the actual native title label and conditional text restoration. Keep Single body art direction.
+- [x] Add an independent combat-only, selected-hostile-NPC nameplate bar with readable personal scaled percentage, existing color thresholds, explicit state-only fallback, no interaction and settings toggle.
+- [x] Mock tests cover title/style preservation, category restore, edit/minimize/second window, nameplate attachment and disappearance, selection switch, forbidden/hidden plate, rejected attachment, missing/restricted data, warnings, toggle and stopped polling.
+- [ ] Live verification: title alignment, font/color, no doubled letters or header bleed; switch categories/minimize/edit and check native controls, including multiple native windows and combat restrictions.
+- [ ] Live verification: nameplate offset, scaling, overlap with raid markers/cast bars, switching and disappearing targets, 100% threshold / confirmed AGGRO, missing threat state and out-of-combat hide. Confirm slash/checkbox preference and performance in party and raid.
 
 ## M5 — release readiness
 No more planned feature integrations. Verify and polish the live client, choose license and obtain owner approval before merging/publishing a stable release.
