@@ -1,8 +1,7 @@
--- Supported menu extension plus a presentation-only view attached to the
+-- Independent selector plus a presentation-only view attached to the
 -- existing native session window. No enum, provider or native handler is
 -- replaced. The native window remains in its original category underneath.
 local addonName, addon = ...
-local MENU_TAG = "MENU_DAMAGE_METER_WINDOW_TRACKED_TYPE"
 local hooks = setmetatable({}, {__mode = "k"})
 
 local function Readable(value, expectedType)
@@ -15,37 +14,13 @@ local function Call(frame, method)
     if ok and not addon.IsSecret({issecretvalue=issecretvalue}, value) then return value end
 end
 
-function addon.FindMeterIndex(owner)
-    for depth = 1, 6 do
-        if not owner then return nil end
-        local name = Call(owner, "GetName")
-        if Readable(name, "string") then
-            local index = tonumber(name:match("^DamageMeterSessionWindow(%d+)$"))
-            if index and index >= 1 and index <= 10 then return index end
-        end
-        owner = Call(owner, "GetParent")
-    end
-end
-
-function addon.RegisterMeterMenu(menu, onSelect)
-    if type(menu) ~= "table" or type(menu.ModifyMenu) ~= "function" then return false end
-    local ok = pcall(menu.ModifyMenu, MENU_TAG, function(owner, root)
-        local index = addon.FindMeterIndex(owner)
-        if not index then return end
-        local threat = root:CreateButton("Threat")
-        threat:CreateButton("Single target", function() onSelect(index, addon.View.Single) end)
-        threat:CreateButton("Multiple targets", function() onSelect(index, addon.View.Multi) end)
-    end)
-    return ok
-end
-
 -- Validate the actual Forever session-window interface before attaching.
 -- Do not create native windows: only Blizzard's existing Create New Window
 -- action can do that. On unsupported clients, leave native UI untouched.
-function addon.GetNativeMeter(index)
+function addon.GetNativeMeter(index, allowHidden)
     if type(index) ~= "number" then return nil end
     local native = _G["DamageMeterSessionWindow" .. index]
-    if not native or Call(native, "IsShown") ~= true or Call(native, "IsVisible") ~= true then return nil end
+    if not native or (not allowHidden and (Call(native, "IsShown") ~= true or Call(native, "IsVisible") ~= true)) then return nil end
     local container, header = Call(native, "GetMinimizeContainer"), Call(native, "GetHeader")
     local dropdown, typeName = Call(native, "GetDamageMeterTypeDropdown"), Call(native, "GetDamageMeterTypeName")
     if not container or not header or not dropdown or not typeName then return nil end
@@ -96,4 +71,77 @@ function addon.NativeMeterBodyVisible(record)
         and Call(record.native, "IsVisible") == true
         and Call(record.native, "IsMinimized") ~= true
         and Call(record.container, "IsVisible") == true
+end
+
+-- Forever's native menu renderer has been observed comparing secret region
+-- geometry after our Menu.ModifyMenu callback taints its execution. Do not
+-- register that callback, patch its layout, or try to read its coordinates.
+-- The small addon-owned action button never enters Blizzard_Menu.
+function addon.CreateMeterSelectors(onAction, getActionLabel, observe)
+    local selectors = {}
+    local controller = {}
+    local observedOwner
+
+    function controller:Refresh(index)
+        local first, last = index or 1, index or 10
+        for slot = first, last do
+            local item = selectors[slot]
+            if not item and not (InCombatLockdown and InCombatLockdown()) then
+                local record = addon.GetNativeMeter(slot, true)
+                if record and observe(record) then
+                    local button = CreateFrame("Button", nil, record.native)
+                    button:SetSize(74, 15)
+                    button:EnableMouse(true)
+                    button:Hide()
+                    local label = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+                    label:SetAllPoints()
+                    label:SetTextColor(0.90, 0.78, 0.48)
+                    local highlight = button:CreateTexture(nil, "HIGHLIGHT")
+                    highlight:SetAllPoints()
+                    highlight:SetColorTexture(0.46, 0.35, 0.16, 0.35)
+                    local line = button:CreateTexture(nil, "ARTWORK")
+                    line:SetPoint("BOTTOMLEFT", 5, 0)
+                    line:SetPoint("BOTTOMRIGHT", -5, 0)
+                    line:SetHeight(1)
+                    line:SetColorTexture(0.57, 0.44, 0.25, 0.75)
+                    local ok = pcall(function()
+                        button:SetPoint("BOTTOMRIGHT", record.header, "TOPRIGHT", -2, 1)
+                        local strata = Call(record.native, "GetFrameStrata")
+                        if Readable(strata, "string") then button:SetFrameStrata(strata) end
+                        local level = Call(record.native, "GetFrameLevel")
+                        if Readable(level, "number") then button:SetFrameLevel(level + 4) end
+                    end)
+                    if ok then
+                        local chosenIndex = slot
+                        button:SetScript("OnClick", function() onAction(chosenIndex) end)
+                        item = {button=button, label=label, record=record}
+                        selectors[slot] = item
+                    end
+                end
+            end
+            if item then
+                item.label:SetText(getActionLabel(slot))
+                if addon.NativeMeterVisible(item.record) and addon.NativeMeterInteractive(item.record) then
+                    item.button:Show()
+                else
+                    item.button:Hide()
+                end
+            end
+        end
+    end
+
+    function controller:ObserveOwner()
+        -- A native session window can be created later from Blizzard's
+        -- Create New Window command. Observe the completed setup, not its menu.
+        local owner = _G.DamageMeter
+        if not owner or observedOwner == owner or type(owner.SetupSessionWindow) ~= "function"
+            or type(hooksecurefunc) ~= "function" or (InCombatLockdown and InCombatLockdown()) then return end
+        local ok = pcall(hooksecurefunc, owner, "SetupSessionWindow", function(_, index)
+            if Readable(index, "number") and index >= 1 and index <= 10 then
+                controller:Refresh(index)
+            end
+        end)
+        if ok then observedOwner = owner end
+    end
+    return controller
 end

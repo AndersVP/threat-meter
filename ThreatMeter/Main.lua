@@ -1,8 +1,7 @@
 -- Coalesce updates while visible; no polling or threat collection while hidden.
 local addonName, addon = ...
 local frame = CreateFrame("Frame")
-local window, settings, activeMeter, targetBar
-local menuRegistered = false
+local window, settings, activeMeter, targetBar, selectors
 local lastEnemyKey, lastSourceMode, lastView
 local inspected, clickRows, inspectionNotice = nil, {}, nil
 local elapsedSinceUpdate = 0
@@ -21,6 +20,8 @@ local api = {
     UnitAffectingCombat = UnitAffectingCombat,
     GetNamePlates = C_NamePlate and C_NamePlate.GetNamePlates,
     GetNamePlateForUnit = C_NamePlate and C_NamePlate.GetNamePlateForUnit,
+    GetTargetFrame = function() return _G.TargetFrame end,
+    InCombatLockdown = InCombatLockdown,
     UnitGroupRolesAssigned = UnitGroupRolesAssigned,
     GetPartyAssignment = GetPartyAssignment,
     UnitClass = UnitClass,
@@ -73,6 +74,13 @@ local function Refresh()
     elapsedSinceUpdate = 0
 end
 
+local function RefreshSelectors()
+    if selectors then
+        selectors:ObserveOwner()
+        selectors:Refresh()
+    end
+end
+
 local function ApplyVisibility()
     if not settings or not window then return end
     local visible = activeMeter and settings.enabled and addon.NativeMeterVisible(activeMeter)
@@ -82,10 +90,12 @@ local function ApplyVisibility()
         activeMeter = nil
         inspected, clickRows, inspectionNotice = nil, {}, nil
         PrintMessage("Native title is unavailable. The stock meter was restored.")
+        RefreshSelectors()
         return
     end
     window:SetThreatVisible(visible == true)
     if visible then Refresh() end
+    RefreshSelectors()
 end
 
 local function LeaveNativeMeter(native)
@@ -93,16 +103,21 @@ local function LeaveNativeMeter(native)
     activeMeter = nil
     inspected, clickRows, inspectionNotice = nil, {}, nil
     window:Detach()
+    RefreshSelectors()
 end
 
 local function NativeLayoutChanged(native)
-    if activeMeter and activeMeter.native == native then ApplyVisibility() end
+    if activeMeter and activeMeter.native == native then ApplyVisibility() else RefreshSelectors() end
 end
 
 local function OpenNativeMeter(index, view)
+    if InCombatLockdown and InCombatLockdown() then
+        PrintMessage("Select a Threat view after combat.")
+        return false
+    end
     local record = addon.GetNativeMeter(index)
     if not record or not addon.ObserveNativeMeter(record, LeaveNativeMeter, NativeLayoutChanged) then
-        PrintMessage("Native meter unavailable. Enable the built-in meter, then select Threat from its category menu.")
+        PrintMessage("Native meter unavailable. Enable the built-in meter, then click the Threat selector above it.")
         return false
     end
     LeaveNativeMeter()
@@ -129,6 +144,10 @@ end
 
 local function SetView(view)
     if not activeMeter then return OpenNativeMeter(1, view) end
+    if settings.viewMode ~= view and InCombatLockdown and InCombatLockdown() then
+        PrintMessage("Switch Threat views after combat.")
+        return false
+    end
     settings.viewMode = view
     settings.enabled = true
     inspected, clickRows, inspectionNotice = nil, {}, nil
@@ -163,9 +182,24 @@ local function SetEnabled(enabled)
     pcall(addon.RefreshSettings, Settings)
 end
 
-local function TryRegisterMenu()
-    if menuRegistered or not window then return end
-    menuRegistered = addon.RegisterMeterMenu(Menu, OpenNativeMeter)
+local function SelectorAction(index)
+    if InCombatLockdown and InCombatLockdown() then
+        PrintMessage("Switch Threat views after combat.")
+        return
+    end
+    if not activeMeter or activeMeter.index ~= index then
+        OpenNativeMeter(index, addon.View.Single)
+    elseif settings.viewMode == addon.View.Single then
+        SetView(addon.View.Multi)
+    else
+        LeaveNativeMeter()
+    end
+end
+
+local function SelectorLabel(index)
+    if not activeMeter or activeMeter.index ~= index then return "Threat" end
+    if settings.viewMode == addon.View.Single then return "Overview" end
+    return "Return"
 end
 
 local function HandleCommand(message)
@@ -188,6 +222,11 @@ local function HandleCommand(message)
         settings.overviewRole = command == "control" and addon.OverviewRole.Tank or addon.OverviewRole.Personal
         SetView(addon.View.Multi)
         pcall(addon.RefreshSettings, Settings)
+    elseif command == "targetframe" then
+        settings.targetFrameThreat = not settings.targetFrameThreat
+        if targetBar then targetBar:Sync(true) end
+        pcall(addon.RefreshSettings, Settings)
+        PrintMessage("Target frame threat text: " .. (settings.targetFrameThreat and "on" or "off") .. ".")
     elseif command == "bar" then
         settings.targetThreatBar = not settings.targetThreatBar
         if targetBar then targetBar:Sync(true) end
@@ -222,10 +261,11 @@ local function HandleCommand(message)
             .. "; view: " .. (settings.viewMode == addon.View.Multi and "multiple" or "single")
             .. "; tracking: " .. addon.SourceNames[settings.sourceMode]
             .. "; target bar: " .. (settings.targetThreatBar and "on" or "off")
+            .. "; target frame: " .. (settings.targetFrameThreat and "on" or "off")
             .. "; pets: " .. (settings.showPets and "shown" or "hidden")
             .. "; warning/danger: " .. settings.warningAt .. "%/" .. settings.dangerAt .. "%.")
     else
-        PrintMessage("Commands: /threatmeter show | hide | toggle | options | status | target | focus | tank | single | multi | personal | control | bar | pets | warning <percent> | danger <percent>")
+        PrintMessage("Commands: /threatmeter show | hide | toggle | options | status | target | focus | tank | single | multi | personal | control | bar | targetframe | pets | warning <percent> | danger <percent>")
     end
 end
 
@@ -265,11 +305,13 @@ frame:SetScript("OnEvent", function(self, event, loadedAddonName)
         if not success or not registered then
             PrintMessage("Settings page unavailable. Use /threatmeter show or hide.")
         end
-        TryRegisterMenu()
-        if menuRegistered then self:UnregisterEvent("ADDON_LOADED") end
+        selectors = addon.CreateMeterSelectors(SelectorAction, SelectorLabel, function(record)
+            return addon.ObserveNativeMeter(record, LeaveNativeMeter, NativeLayoutChanged)
+        end)
+        RefreshSelectors()
     elseif event == "ADDON_LOADED" then
-        TryRegisterMenu()
-        if menuRegistered then self:UnregisterEvent("ADDON_LOADED") end
+        RefreshSelectors()
+        if targetBar then targetBar:Sync(false) end
     elseif window then
         -- Run before the multi-view coalescing paths can return early.
         if targetBar then
@@ -298,10 +340,7 @@ frame:SetScript("OnEvent", function(self, event, loadedAddonName)
         if event == "PLAYER_ENTERING_WORLD" then
             inspected, clickRows, inspectionNotice = nil, {}, nil
         end
-        if event == "PLAYER_ENTERING_WORLD" and not menuRegistered then
-            TryRegisterMenu()
-            if menuRegistered then self:UnregisterEvent("ADDON_LOADED") end
-        end
+        if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_REGEN_ENABLED" then RefreshSelectors() end
         -- Roster/selection churn in multi mode is coalesced into its next
         -- half-second tick. Combat and world changes still update visibility.
         if settings.viewMode == addon.View.Multi and (event == "PLAYER_TARGET_CHANGED"

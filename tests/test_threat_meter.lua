@@ -321,8 +321,8 @@ end
 local live = {}
 RAID_CLASS_COLORS = {PRIEST={r=1,g=1,b=1}, WARRIOR={r=0.78,g=0.61,b=0.43}}
 CLASS_ICON_TCOORDS = {PRIEST={0,0.25,0,0.25}, WARRIOR={0.25,0.5,0,0.25}}
-Menu = nil
-local registrationCount, menuCallback = 0, nil
+local menuMutations = 0
+Menu = {ModifyMenu = function() menuMutations = menuMutations + 1; error("native menu must never be extended") end}
 local function NativeMeter(index)
     local native = MakeRegion("Native", UIParent)
     native.name = "DamageMeterSessionWindow" .. index
@@ -366,17 +366,10 @@ hooksecurefunc = function(object, method, callback)
 end
 DamageMeterSessionWindow1 = NativeMeter(1)
 local native = DamageMeterSessionWindow1
-local owner = native.dropdown
-local function MenuNode()
-    local node = { children = {} }
-    function node:CreateButton(label, callback)
-        local child = MenuNode()
-        child.callback = callback
-        self.children[label] = child
-        return child
-    end
-    return node
-end
+-- Simulated owner-driven native creation. No addon creates a native session.
+DamageMeter = {SetupSessionWindow=function(_, index) _G["DamageMeterSessionWindow" .. index] = NativeMeter(index) end}
+TargetFrame = MakeRegion("TargetFrame", UIParent)
+TargetFrame.IsForbidden = function() return false end
 for key, value in pairs(api) do _G[key] = value end
 local targetPlate
 C_NamePlate = {GetNamePlates = api.GetNamePlates, GetNamePlateForUnit = function(unit, forbidden)
@@ -442,22 +435,18 @@ assert(getters.CWThreatMeter_WarningAt() == 70 and notifications.CWThreatMeter_W
 setters.CWThreatMeter_ShowPets(false)
 assert(not getters.CWThreatMeter_ShowPets())
 setters.CWThreatMeter_ShowPets(true)
-assert(eventFrame.events.ADDON_LOADED, "waits for the menu API")
-Menu = {ModifyMenu = function(tag, callback)
-    assert(tag == "MENU_DAMAGE_METER_WINDOW_TRACKED_TYPE")
-    registrationCount = registrationCount + 1
-    menuCallback = callback
-end}
-Fire("ADDON_LOADED", "Blizzard_Menu")
-assert(registrationCount == 1 and not eventFrame.events.ADDON_LOADED)
-local root = MenuNode()
-menuCallback(owner, root)
-local submenu = root.children.Threat
-assert(submenu and submenu.children["Single target"] and submenu.children["Multiple targets"]
-    and not submenu.children["Show floating"] and not submenu.children["Show docked"])
-local unknownRoot = MenuNode()
-menuCallback({}, unknownRoot)
-assert(not unknownRoot.children.Threat, "unknown native owner is not offered a floating fallback")
+assert(controls.CWThreatMeter_TargetFrameThreat == "checkbox" and getters.CWThreatMeter_TargetFrameThreat())
+local function SelectorFor(nativeWindow)
+    for _, item in ipairs(frames) do
+        if item.kind == "Button" and item.parent == nativeWindow and item.scripts.OnClick then return item end
+    end
+end
+local function ClickSelector(nativeWindow)
+    local button = assert(SelectorFor(nativeWindow), "independent selector exists")
+    button.scripts.OnClick(button)
+end
+assert(SelectorFor(native), "selector is in the existing meter, without modifying its dropdown")
+assert(menuMutations == 0)
 Fire("PLAYER_ENTERING_WORLD")
 local window = frames[2]
 assert(not window:IsShown(), "never opens on login")
@@ -468,9 +457,21 @@ local frameCount = #frames
 SlashCmdList.CWTHREATMETER("show")
 assert(not window:IsShown() and #frames == frameCount, "unavailable native window never opens a fallback")
 native.shown = true
-submenu.children["Single target"].callback()
+ClickSelector(native)
 assert(window:IsShown() and native.typeName.text == "Threat", "native fontstring displays Threat")
 assert(window.parent == native.container)
+combat = true
+Fire("PLAYER_REGEN_DISABLED")
+ClickSelector(native)
+assert(CWThreatMeterSettings.viewMode == addon.View.Single and native.typeName.text == "Threat")
+combat = false
+Fire("PLAYER_REGEN_ENABLED")
+ClickSelector(native)
+assert(CWThreatMeterSettings.viewMode == addon.View.Multi and native.typeName.text == "Threat Overview")
+ClickSelector(native)
+assert(not window:IsShown() and native.typeName.text == "Healing Done")
+ClickSelector(native)
+assert(window:IsShown() and native.typeName.text == "Threat")
 assert(native.nativeType == "Healing" and native.typeName.font == stockFont and native.typeName.color == stockColor,
     "only actual native title text changes; font/color/category intact")
 threats.player = {false, 0, 40, 45, 400}
@@ -516,7 +517,7 @@ assert(not window:IsShown() and native.typeName.text == "Damage" and native.nati
 local inactiveQueries = threatQueries
 window.scripts.OnUpdate(window, 0.6)
 assert(inactiveQueries == threatQueries)
-submenu.children["Single target"].callback()
+ClickSelector(native)
 native:SetMinimized(true)
 local minimizedQueries = threatQueries
 window.scripts.OnUpdate(window, 0.6)
@@ -524,29 +525,27 @@ assert(not window:IsVisible() and native.typeName.text == "Threat" and threatQue
 native:SetMinimized(false)
 assert(window:IsVisible())
 native:SetIsEditing(true)
-assert(not window:IsShown() and native.typeName.text == "Damage", "native Edit Mode restored title")
+assert(not window:IsShown() and native.typeName.text == "Damage" and not SelectorFor(native):IsShown(), "native Edit Mode restored title and hid the selector")
 native:SetIsEditing(false)
 assert(window:IsShown() and native.typeName.text == "Threat")
 native:SetNonInteractive(true)
-assert(not window.mouseEnabled)
+assert(not window.mouseEnabled and not SelectorFor(native):IsShown())
 native:SetNonInteractive(false)
-assert(window.mouseEnabled)
+assert(window.mouseEnabled and SelectorFor(native):IsShown())
 -- A second native window is created by the game, only then can its
 -- own menu choose threat. No new addon window or hook duplication.
-DamageMeterSessionWindow2 = NativeMeter(2)
+DamageMeter:SetupSessionWindow(2)
 local secondary = DamageMeterSessionWindow2
-local secondRoot = MenuNode()
-menuCallback(secondary.dropdown, secondRoot)
-secondRoot.children.Threat.children["Single target"].callback()
+ClickSelector(secondary)
 assert(window.parent == secondary.container and native.typeName.text == "Damage"
     and secondary.typeName.text == "Threat" and native.nativeType == "Damage" and secondary.nativeType == "Healing")
 local repeatHooks = hookCount
-secondRoot.children.Threat.children["Single target"].callback()
+ClickSelector(secondary)
 assert(hookCount == repeatHooks, "one post-hook set per native window")
 secondary.shown = false
 secondary.scripts.OnHide(secondary)
 assert(not window:IsShown() and secondary.typeName.text == "Healing Done", "deleted window restores native view; no float")
-submenu.children["Single target"].callback()
+ClickSelector(native)
 assert(window.parent == native.container)
 local slider
 for _, item in ipairs(frames) do
@@ -600,7 +599,7 @@ units.raid2target = nil
 plateTokens = {"nameplate1","nameplate2"}
 multiThreats.nameplate1 = {player={true,3,100,100,1000}}
 multiThreats.nameplate2 = {player={false,1,90,100,900}}
-submenu.children["Multiple targets"].callback()
+command("multi")
 assert(CWThreatMeterSettings.viewMode == addon.View.Multi and window.parent == native.container
     and native.typeName.text == "Threat Overview")
 assert(window.height == 200, "overview uses existing native bounds")
@@ -684,7 +683,26 @@ end
 assert(bar and bar:IsVisible() and not window:IsShown() and bar.mouseEnabled == false,
     "target bar is attached and noninteractive while native threat view is inactive")
 command("bar")
-assert(not getters.CWThreatMeter_TargetThreatBar() and not bar:IsShown() and not eventFrame.scripts.OnUpdate)
+assert(not getters.CWThreatMeter_TargetThreatBar() and not bar:IsShown() and eventFrame.scripts.OnUpdate)
+local targetText
+for _, item in ipairs(frames) do
+    if item.kind == "Frame" and type(rawget(item, "point")) == "table" and item.point[2] == TargetFrame then targetText = item end
+end
+assert(targetText and targetText:IsVisible() and not targetText.mouseEnabled)
+targetPlate = nil
+eventFrame.scripts.OnUpdate(eventFrame, 0.25)
+assert(targetText:IsVisible(), "target frame text works without nameplates")
+command("targetframe")
+assert(not getters.CWThreatMeter_TargetFrameThreat() and not targetText:IsShown() and not eventFrame.scripts.OnUpdate)
 combat = false
 Fire("PLAYER_REGEN_ENABLED")
-print("PASS: 40-player raid, combat awareness, native in-place menu, category, minimize, edit and secondary window, multi-target clicks, disappearing/reused identities, visibility and restricted values")
+ClickSelector(native)
+combat = true
+Fire("PLAYER_REGEN_DISABLED")
+native:SetDamageMeterType("Healing Done")
+assert(not window:IsShown() and native.typeName.text == "Healing Done" and menuMutations == 0,
+    "stock category can restore the native view during combat; no menu extension")
+combat = false
+Fire("PLAYER_REGEN_ENABLED")
+assert(menuMutations == 0)
+print("PASS: 40-player raid, combat awareness, native in-place selector, category, minimize, edit and secondary window, multi-target clicks, disappearing/reused identities, visibility and restricted values")

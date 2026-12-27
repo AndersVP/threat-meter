@@ -43,10 +43,11 @@ local function Region(parent)
     return region
 end
 UIParent = Region()
-local bar
+local frames = {}
 CreateFrame = function(_, _, parent)
-    bar = Region(parent)
-    return bar
+    local frame = Region(parent)
+    frames[#frames + 1] = frame
+    return frame
 end
 local driver = Region()
 local function Plate(token)
@@ -59,6 +60,7 @@ local function Plate(token)
 end
 
 local first, second = Plate("nameplate1"), Plate("nameplate2")
+local nativeTarget = Plate("target")
 local selected, currentPlate = true, first
 local combat, hostile, dead, player = false, true, false, false
 local value, status, tanking = 40, 0, false
@@ -70,6 +72,8 @@ local api = {
     UnitIsPlayer=function() return player end,
     UnitIsDeadOrGhost=function() return dead end,
     UnitAffectingCombat=function() return combat end,
+    InCombatLockdown=function() return combat end,
+    GetTargetFrame=function() return nativeTarget end,
     GetNamePlateForUnit=function(unit, includeForbidden)
         assert(unit == "target" and includeForbidden == false)
         plateCalls = plateCalls + 1
@@ -84,29 +88,35 @@ local api = {
 }
 
 local settings = addon.NormalizeSettings(nil)
-assert(settings.targetThreatBar == true)
+assert(settings.targetThreatBar == true and settings.targetFrameThreat == true)
+assert(not addon.NormalizeSettings({targetFrameThreat=false}).targetFrameThreat)
 assert(not addon.NormalizeSettings({targetThreatBar=false}).targetThreatBar)
 local controller = addon.CreateTargetBar(api, settings, driver)
+local bar, targetText = frames[1], frames[2]
 local border, background, fill, label = table.unpack(bar.children)
+local unitLabel = targetText.children[1]
+assert(targetText.parent == UIParent and targetText.point[2] == nativeTarget and not targetText.mouse)
 local function Tick(delta)
     local update = driver.scripts.OnUpdate
     if update then update(driver, delta or 0.25) end
 end
 
 controller:Sync(true)
-assert(not bar.shown and not driver.scripts.OnUpdate and detailCalls == 0 and plateCalls == 0)
+assert(not bar.shown and not targetText.shown and not driver.scripts.OnUpdate and detailCalls == 0 and plateCalls == 0)
 combat = true
 controller:Sync(true)
 assert(bar:IsVisible() and bar.parent == first and not bar.mouse)
 assert(bar.point[1] == "BOTTOM" and bar.point[2] == first and bar.point[3] == "TOP")
-assert(label.text == "40%" and math.abs(fill.width - (116-2)*0.4) < 0.001)
+assert(label.text == "40%" and math.abs(fill.width - (104-2)*0.4) < 0.001)
+assert(bar.height == 11 and bar.point[5] == 3, "slim close-fitting bar")
+assert(targetText:IsVisible() and unitLabel.text == "Threat: 40%" and detailCalls == 1, "both displays share a query")
 assert(fill.color[2] > fill.color[1], "normal green")
 assert(bar.level == 12 and first.level == nil, "only addon frame level changed")
 value = 82
 Tick(0.1)
 assert(label.text == "40%", "throttled")
 Tick(0.15)
-assert(label.text == "82%" and fill.color[1] > fill.color[2], "warning threshold")
+assert(label.text == "82%" and fill.color[1] > fill.color[2] and unitLabel.text == "Threat: 82%", "warning threshold")
 value = 96
 Tick()
 assert(label.text == "96%" and fill.color[1] > fill.color[2], "danger threshold")
@@ -123,7 +133,7 @@ Tick()
 assert(label.text == "NO DATA" and not fill.shown)
 status, tanking = 3, true
 Tick()
-assert(label.text == "AGGRO" and fill.width == 114 and fill.shown)
+assert(label.text == "AGGRO" and fill.width == 102 and fill.shown and unitLabel.text == "Threat: AGGRO")
 
 -- Switching uses actual selected plate immediately; no stale old labels.
 currentPlate, tanking, status, value = second, false, 0, 20
@@ -136,13 +146,21 @@ assert(not bar.shown and bar.parent == UIParent, "selected slot detached immedia
 currentPlate = nil
 local before = detailCalls
 Tick()
-assert(not bar.shown and before == detailCalls, "no threat query without visible plate")
+assert(not bar.shown and targetText:IsVisible() and unitLabel.text == "Threat: 20%" and before + 1 == detailCalls, "unit text works without a nameplate")
 currentPlate = second
 controller:NameplateChanged("NAME_PLATE_UNIT_ADDED", "nameplate2")
 Tick()
 assert(bar:IsVisible() and bar.parent == second)
 
--- Forbidden, hidden, and unsupported attachments fail closed.
+-- Nameplate toggle does not disable target-frame text (nor vice versa).
+settings.targetThreatBar = false
+controller:Sync(true)
+assert(not bar.shown and targetText:IsVisible())
+settings.targetThreatBar = true
+settings.targetFrameThreat = false
+controller:Sync(true)
+assert(bar:IsVisible() and not targetText.shown)
+-- Forbidden, hidden, and unsupported attachments fail closed when no second display is enabled.
 second.forbidden = true
 before = detailCalls
 Tick()
@@ -178,8 +196,22 @@ settings.targetThreatBar = false
 controller:Sync(true)
 assert(not bar.shown and not driver.scripts.OnUpdate)
 settings.targetThreatBar = true
+settings.targetFrameThreat = true
 combat = false
 controller:Sync(true)
 assert(not bar.shown and not driver.scripts.OnUpdate)
 assert(addon.TargetBarPresentation({status=0}, settings) == "LOW")
-print("PASS: target-only nameplate attachment, scaled threat, warning colors, secret state fallback, lifecycle, no forbidden/hidden plate queries, no polling when disabled/out of combat")
+-- No missing-frame query, stale label, or native geometry changes in combat.
+nativeTarget:Hide()
+currentPlate = nil
+combat = true
+before = detailCalls
+controller:Sync(true)
+assert(not targetText.shown and not bar.shown and before == detailCalls)
+nativeTarget:Show()
+Tick()
+assert(targetText:IsVisible() and unitLabel.text == "Threat: 20%" and not bar.shown)
+selected = false
+controller:Sync(true)
+assert(not targetText.shown and not driver.scripts.OnUpdate)
+print("PASS: compact nameplate and target-frame text, one shared query, independent toggles, warning/state fallback, invalidation and no hidden display queries")
