@@ -234,18 +234,6 @@ for index = 1, 40 do
 end
 threats.player, threats.pet = nil, nil
 
--- Dock placement fits below/above or to the side and stays onscreen.
-local x,y = addon.DockPosition(100, 400, 400, 600, 300, 200, 1200, 800)
-assert(x == 100 and y == 396)
-x,y = addon.DockPosition(100, 40, 400, 600, 300, 150, 1200, 800)
-assert(x == 100 and y == 754)
-x,y = addon.DockPosition(10, 40, 400, 700, 300, 400, 1200, 800)
-assert(x == 404 and y == 700)
--- Other native meter immediately below the selected meter.
-x,y = addon.DockPosition(100, 400, 400, 600, 300, 180, 1200, 800,
-    {{left=100,bottom=210,right=410,top=396}})
-assert(x == 100 and y == 784, "avoid overlap with adjacent native healing meter")
-
 -- Mock frame methods so the actual runtime files are parsed and exercised
 -- without pretending to test Blizzard's live widget or threat behavior.
 local frames, regions = {}, {}
@@ -259,6 +247,15 @@ local function MakeRegion(kind, parent)
         Show = function(self) self.shown = true end,
         Hide = function(self) self.shown = false end,
         IsShown = function(self) return self.shown end,
+        IsVisible = function(self)
+            local p = rawget(self, "parent")
+            return self.shown and (not p or p:IsVisible())
+        end,
+        SetParent = function(self, parent) self.parent = parent end,
+        GetFrameStrata = function() return "MEDIUM" end,
+        GetFrameLevel = function() return 5 end,
+        SetAllPoints = function(self, relative) self.allPoints = relative end,
+        HookScript = function(self, event, callback) self.scripts[event] = callback end,
         SetText = function(self, text)
             if rejectNativePresentation and IsSecret(text) then error("native text rejected") end
             self.text = text
@@ -280,7 +277,12 @@ local function MakeRegion(kind, parent)
             self.width, self.height = width, height
             if changed and self.scripts.OnSizeChanged then self.scripts.OnSizeChanged(self, width, height) end
         end,
-        SetPoint = function(self, ...) self.point = {...} end,
+        SetPoint = function(self, ...)
+            self.point = {...}
+            if self.point[1] == "BOTTOMRIGHT" and type(self.point[2]) == "table" and self.kind == "Frame" then
+                self:SetSize(self.point[2]:GetWidth(), self.point[2]:GetHeight() - 32)
+            end
+        end,
         ClearAllPoints = function(self) self.point = nil end,
         SetValue = function(self, value)
             self.value = value
@@ -320,17 +322,49 @@ RAID_CLASS_COLORS = {PRIEST={r=1,g=1,b=1}, WARRIOR={r=0.78,g=0.61,b=0.43}}
 CLASS_ICON_TCOORDS = {PRIEST={0,0.25,0,0.25}, WARRIOR={0.25,0.5,0,0.25}}
 Menu = nil
 local registrationCount, menuCallback = 0, nil
-local nativeVisible, nativeBottom = true, 400
-DamageMeterSessionWindow1 = {
-    GetName = function() return "DamageMeterSessionWindow1" end,
-    IsVisible = function() return nativeVisible end,
-    GetLeft = function() return 100 end,
-    GetBottom = function() return nativeBottom end,
-    GetRight = function() return 410 end,
-    GetTop = function() return nativeBottom + 200 end,
-    GetEffectiveScale = function() return 1 end,
-}
-local owner = {GetParent = function() return DamageMeterSessionWindow1 end}
+local function NativeMeter(index)
+    local native = MakeRegion("Native", UIParent)
+    native.name = "DamageMeterSessionWindow" .. index
+    native.nativeType = "Healing"
+    native.editing, native.minimized, native.nonInteractive = false, false, false
+    native.container = MakeRegion("Container", native)
+    native.container:SetSize(400, 232)
+    native.header = MakeRegion("Header", native)
+    native.dropdown = MakeRegion("Dropdown", native)
+    native.typeName = MakeRegion("FontString", native.dropdown)
+    native.typeName:SetText("Healing Done")
+    native.GetName = function(self) return self.name end
+    native.GetMinimizeContainer = function(self) return self.container end
+    native.GetHeader = function(self) return self.header end
+    native.GetDamageMeterTypeDropdown = function(self) return self.dropdown end
+    native.GetDamageMeterTypeName = function(self) return self.typeName end
+    native.IsEditing = function(self) return self.editing end
+    native.IsMinimized = function(self) return self.minimized end
+    native.IsNonInteractive = function(self) return self.nonInteractive end
+    native.SetDamageMeterType = function(self, kind) self.nativeType = kind; self.typeName:SetText(kind) end
+    native.SetIsEditing = function(self, value) self.editing = value end
+    native.SetMinimized = function(self, value)
+        self.minimized = value
+        self.container.shown = not value
+    end
+    native.SetNonInteractive = function(self, value) self.nonInteractive = value end
+    return native
+end
+-- Emulate Blizzard's post-hook behavior in the fixture; production code
+-- invokes the real hooksecurefunc without replacing any method.
+local hookCount = 0
+hooksecurefunc = function(object, method, callback)
+    local original = object[method]
+    assert(type(original) == "function")
+    hookCount = hookCount + 1
+    object[method] = function(...)
+        original(...)
+        callback(...)
+    end
+end
+DamageMeterSessionWindow1 = NativeMeter(1)
+local native = DamageMeterSessionWindow1
+local owner = native.dropdown
 local function MenuNode()
     local node = { children = {} }
     function node:CreateButton(label, callback)
@@ -408,17 +442,29 @@ assert(registrationCount == 1 and not eventFrame.events.ADDON_LOADED)
 local root = MenuNode()
 menuCallback(owner, root)
 local submenu = root.children.Threat
-assert(submenu and submenu.children["Show docked"] and submenu.children["Show floating"] and submenu.children.Hide)
+assert(submenu and submenu.children["Single target"] and submenu.children["Multiple targets"]
+    and not submenu.children["Show floating"] and not submenu.children["Show docked"])
 local unknownRoot = MenuNode()
 menuCallback({}, unknownRoot)
-assert(not unknownRoot.children.Threat.children["Show docked"] and unknownRoot.children.Threat.children["Show floating"])
+assert(not unknownRoot.children.Threat, "unknown native owner is not offered a floating fallback")
 Fire("PLAYER_ENTERING_WORLD")
 local window = frames[2]
-assert(window:IsShown())
+assert(not window:IsShown(), "never opens on login")
+local heading = frames[3]
+assert(not heading:IsShown())
+native.shown = false
+local frameCount = #frames
+SlashCmdList.CWTHREATMETER("show")
+assert(not window:IsShown() and #frames == frameCount, "unavailable native window never opens a fallback")
+native.shown = true
+submenu.children["Single target"].callback()
+assert(window:IsShown() and heading:IsShown(), "selected existing window displays threat")
+assert(window.parent == native.container and heading.parent == native.dropdown and heading.allPoints == native.typeName)
+assert(native.nativeType == "Healing" and native.typeName.text == "Healing Done", "native category and label are not modified")
 threats.player = {false, 0, 40, 45, 400}
 threats.raid2 = {true, 3, 100, 100, 1000}
 Fire("PLAYER_TARGET_CHANGED")
-assert(window.height == 108 + 2 * 25, "populated rows rendered")
+assert(window.height == 200 and lastQueriedEnemy == "target", "native body bounds stay fixed")
 -- Settings/commands drive the live query source. Selected target changes do
 -- not change the enemy while following focus.
 units.focus = {name = "Focus mob", hostile = true, guid = "focus-live"}
@@ -450,30 +496,51 @@ assert(CWThreatMeterSettings.showPets)
 command("warning 60")
 command("danger 80")
 assert(CWThreatMeterSettings.warningAt == 60 and CWThreatMeterSettings.dangerAt == 80)
-submenu.children["Show docked"].callback()
-assert(CWThreatMeterSettings.dockIndex == 1 and window.point[1] == "TOPLEFT" and window.point[5] == 396)
-nativeBottom = 420
+-- Native category selection restores the original meter, even for
+-- the same category, and no threat queries are made until reselected.
+native:SetDamageMeterType("Damage")
+assert(not window:IsShown() and not heading:IsShown() and native.nativeType == "Damage")
+local inactiveQueries = threatQueries
 window.scripts.OnUpdate(window, 0.6)
-assert(window.point[5] == 416, "dock follows the native meter")
-nativeVisible = false
+assert(inactiveQueries == threatQueries)
+submenu.children["Single target"].callback()
+native:SetMinimized(true)
+local minimizedQueries = threatQueries
 window.scripts.OnUpdate(window, 0.6)
-assert(window.point[1] == "BOTTOMRIGHT", "floating fallback when native window is absent")
-nativeVisible = true
-window.scripts.OnUpdate(window, 0.6)
-assert(window.point[1] == "TOPLEFT", "reattaches when native window returns")
-submenu.children["Show floating"].callback()
-assert(not CWThreatMeterSettings.dockIndex and window.point[1] == "BOTTOMRIGHT")
--- Simulate resizing, then a group larger than the chosen viewport.
-local resize, slider
-for _, frame in ipairs(frames) do
-    if frame.scripts.OnMouseDown and frame.scripts.OnMouseUp then resize = frame end
-    if frame.kind == "Slider" then slider = frame end
+assert(not window:IsVisible() and heading:IsShown() and threatQueries == minimizedQueries)
+native:SetMinimized(false)
+assert(window:IsVisible())
+native:SetIsEditing(true)
+assert(not window:IsShown() and not heading:IsShown(), "native Edit Mode unmasked")
+native:SetIsEditing(false)
+assert(window:IsShown() and heading:IsShown())
+native:SetNonInteractive(true)
+assert(not window.mouseEnabled)
+native:SetNonInteractive(false)
+assert(window.mouseEnabled)
+-- A second native window is created by the game, only then can its
+-- own menu choose threat. No new addon window or hook duplication.
+DamageMeterSessionWindow2 = NativeMeter(2)
+local secondary = DamageMeterSessionWindow2
+local secondRoot = MenuNode()
+menuCallback(secondary.dropdown, secondRoot)
+secondRoot.children.Threat.children["Single target"].callback()
+assert(window.parent == secondary.container and heading.parent == secondary.dropdown
+    and native.nativeType == "Damage" and secondary.nativeType == "Healing")
+local repeatHooks = hookCount
+secondRoot.children.Threat.children["Single target"].callback()
+assert(hookCount == repeatHooks, "one post-hook set per native window")
+secondary.shown = false
+secondary.scripts.OnHide(secondary)
+assert(not window:IsShown() and not heading:IsShown(), "deleted window restores native view; no float")
+submenu.children["Single target"].callback()
+assert(window.parent == native.container)
+local slider
+for _, item in ipairs(frames) do
+    if item.kind == "Slider" then slider = item end
 end
-assert(resize and slider and not slider:IsShown())
-resize.scripts.OnMouseDown(resize, "LeftButton")
-window:SetSize(400, 108 + 3 * 25)
-resize.scripts.OnMouseUp(resize, "LeftButton")
-assert(CWThreatMeterSettings.width == 400 and CWThreatMeterSettings.visibleRows == 3)
+assert(slider and not slider:IsShown())
+window:SetSize(400, 138)
 groupSize = 10
 for index = 2, 10 do threats["raid" .. index] = {false,0,50,100,10000+index} end
 Fire("GROUP_ROSTER_UPDATE")
@@ -507,7 +574,7 @@ assert(not window:IsShown(), "combat-only hides after combat")
 command("options")
 assert(live.opened == 111)
 command("reset")
-assert(CWThreatMeterSettings.x == nil and CWThreatMeterSettings.y == nil)
+assert(not window:IsShown(), "legacy command never opens floating panel")
 -- Native menu opens multi view and keeps the selected dock. Click the
 -- first overview row to inspect without any actual target change.
 setters.CWThreatMeter_CombatOnly(false)
@@ -520,12 +587,12 @@ units.raid2target = nil
 plateTokens = {"nameplate1","nameplate2"}
 multiThreats.nameplate1 = {player={true,3,100,100,1000}}
 multiThreats.nameplate2 = {player={false,1,90,100,900}}
-submenu.children["Show multiple targets"].callback()
-assert(CWThreatMeterSettings.viewMode == addon.View.Multi and CWThreatMeterSettings.dockIndex == 1)
-assert(window.height == 108 + 2 * 35, "compact two-row overview")
+submenu.children["Multiple targets"].callback()
+assert(CWThreatMeterSettings.viewMode == addon.View.Multi and window.parent == native.container)
+assert(window.height == 200, "overview uses existing native bounds")
 local function VisibleRegion(predicate)
     for _, region in ipairs(regions) do
-        if region.shown and region.parent and region.parent.shown and predicate(region) then return region end
+        if region:IsVisible() and predicate(region) then return region end
     end
 end
 assert(VisibleRegion(function(item) return item.kind == "FontString" and rawequal(item.text, secret) end),
@@ -568,14 +635,14 @@ units.nameplate1 = nil
 plateTokens = {"nameplate2"}
 Fire("NAME_PLATE_UNIT_REMOVED", "nameplate1")
 window.scripts.OnUpdate(window, 0.6)
-assert(FirstClickableEnemy() and window.height == 108 + 35, "lost GUID returns to overview")
+assert(FirstClickableEnemy() and window.height == 200, "lost GUID returns to overview without resizing native window")
 first = FirstClickableEnemy()
 first.scripts.OnClick(first)
 assert(not FirstClickableEnemy() and lastQueriedEnemy == "target", "visible token-only inspector uses confirmed selected alias")
 Fire("NAME_PLATE_UNIT_REMOVED", "nameplate2")
 Fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
 window.scripts.OnUpdate(window, 0.6)
-assert(FirstClickableEnemy() and window.height == 108 + 35, "reused nameplate invalidates old inspection")
+assert(FirstClickableEnemy() and window.height == 200, "reused nameplate invalidates old inspection")
 command("control")
 assert(CWThreatMeterSettings.viewMode == addon.View.Multi and CWThreatMeterSettings.overviewRole == addon.OverviewRole.Tank)
 command("hide")
@@ -586,4 +653,4 @@ assert(hidden == threatQueries, "hidden multi view performs no threat collection
 command("show")
 command("single")
 assert(CWThreatMeterSettings.viewMode == addon.View.Single and not FirstClickableEnemy())
-print("PASS: 40-player raid, combat awareness, native menu/dock, multi-target clicks, disappearing/reused identities, visibility and restricted values")
+print("PASS: 40-player raid, combat awareness, native in-place menu, category, minimize, edit and secondary window, multi-target clicks, disappearing/reused identities, visibility and restricted values")

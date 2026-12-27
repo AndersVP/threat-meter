@@ -1,6 +1,6 @@
 # Threat Meter — Production Plan
 
-Version: 0.2.1-dev
+Version: 0.3.0-dev
 
 ## M0 — first playable
 - [x] Research Forever native threat API, including restricted values.
@@ -57,6 +57,14 @@ Version: 0.2.1-dev
 - [x] Mock regression tests for opaque display sinks, skull marker and marker removal, sorted pinning, state-only threat, alias selection and adjacent meter geometry.
 - [ ] Owner playtest: names appear on selected and unselected dungeon mobs, skull/cross markers show and update during combat, unreadable state remains NO DATA, no wrong identities or Lua errors; confirm ranking and dock placement.
 - [ ] Check live raid and dungeon restrictions (some supported presentation sinks may still reject a value in live client); retains development preview status.
+
+## M4.2 — v0.3.0-dev native in-place presentation
+- [x] Owner requested switching the selected native damage/healing meter to Threat, not opening a docked/floating window; separate window only via native Create New Window.
+- [x] Verify Forever native category list, session mixin getters, selection callback, minimize/edit/interaction lifecycle, and Create New Window handler from client UI source. No custom DamageMeterType.
+- [x] Attach addon-owned clipped body/title presentation only; keep native engine and controls intact, observe type and lifecycle with secure post-hooks. No automatic standalone window or fallback.
+- [x] Mock tests cover initially hidden view, missing native window, both modes, switching back, second existing native slot, minimized/hidden/edit/noninteractive modes, native title and type untouched, marker/state/rank/scroll/inspection regressions.
+- [ ] Live compatibility: title masking, body alignment and stock content not bleeding through, native menus still clickable, category restoration, edit/resize handling, second native window and combat lockdown/taint. Verify in actual 1.60.1 before stable publication.
+- [ ] One active threat view at a time; choosing Threat again after reload is intentional. Check secondary native resize handle; use stock view temporarily for resizing if needed.
 
 ## M5 — release readiness
 No more planned feature integrations. Verify and polish the live client, choose license and obtain owner approval before merging/publishing a stable release.

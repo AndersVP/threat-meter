@@ -1,7 +1,7 @@
--- Independently styled, resizable companion. The native meter is not modified.
+-- Addon-owned, clipped content in a selected native session window.
 local addonName, addon = ...
-local ROW_HEIGHT, OVERVIEW_ROW_HEIGHT, BASE_HEIGHT, EMPTY_HEIGHT = 25, 35, 108, 140
-local GAP, SCROLL_WIDTH = 12, 16
+local ROW_HEIGHT, OVERVIEW_ROW_HEIGHT = 25, 35
+local GAP, SCROLL_WIDTH = 7, 16
 
 local function SetColor(texture, color)
     texture:SetColorTexture(color[1], color[2], color[3], color[4] or 1)
@@ -65,75 +65,57 @@ local function SetMarkerIcon(icon, marker, nativeMarker)
     return true
 end
 
-function addon.CreateWindow(saved, onClose, onViewChanged, onInspect)
+function addon.CreateWindow(saved, onBack, onInspect, onFailure)
+    -- Not a user-facing standalone window. Hidden until a native meter
+    -- is selected; its bounds and visibility are inherited from that meter.
     local frame = CreateFrame("Frame", nil, UIParent)
-    frame:SetSize(saved.width, EMPTY_HEIGHT)
-    frame:SetFrameStrata("MEDIUM")
-    frame:SetClampedToScreen(true)
-    frame:EnableMouse(true)
-    frame:EnableMouseWheel(true)
-    frame:SetMovable(true)
-    frame:SetResizable(true)
-    frame:SetResizeBounds(addon.MinWidth, BASE_HEIGHT + addon.MinRows * ROW_HEIGHT,
-        addon.MaxWidth, BASE_HEIGHT + addon.MaxRows * ROW_HEIGHT)
-    frame:RegisterForDrag("LeftButton")
-
+    frame:Hide()
+    if type(frame.SetClipsChildren) == "function" then frame:SetClipsChildren(true) end
     local background = frame:CreateTexture(nil, "BACKGROUND")
     background:SetAllPoints()
-    background:SetColorTexture(0.055, 0.047, 0.038, 0.92)
-    local stripe = frame:CreateTexture(nil, "ARTWORK")
-    stripe:SetPoint("TOPLEFT")
-    stripe:SetPoint("TOPRIGHT")
-    stripe:SetHeight(3)
-    stripe:SetColorTexture(0.57, 0.45, 0.24, 0.95)
+    background:SetColorTexture(0.055, 0.047, 0.038, 1)
+    if frame.SetIgnoreParentAlpha then frame:SetIgnoreParentAlpha(true) end
 
-    local title = MakeLabel(frame, "GameFontNormal", saved.width - 142)
-    title:SetPoint("TOPLEFT", GAP, -10)
-    title:SetText("Threat Meter")
-    title:SetTextColor(0.95, 0.80, 0.44)
-    local close = CreateFrame("Button", nil, frame)
-    close:SetSize(22, 22)
-    close:SetPoint("TOPRIGHT", -7, -6)
-    local closeText = close:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    closeText:SetAllPoints()
-    closeText:SetText("×")
-    close:SetScript("OnClick", onClose)
+    local heading = CreateFrame("Frame", nil, UIParent)
+    heading:Hide()
+    heading:EnableMouse(false)
+    if heading.SetIgnoreParentAlpha then heading:SetIgnoreParentAlpha(true) end
+    local headingBackground = heading:CreateTexture(nil, "BACKGROUND")
+    headingBackground:SetAllPoints()
+    headingBackground:SetColorTexture(0.12, 0.095, 0.06, 1)
+    local headingText = heading:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    headingText:SetAllPoints()
+    headingText:SetJustifyH("LEFT")
+    headingText:SetTextColor(0.95, 0.8, 0.44)
 
-    -- Compact mode controls in the title bar; only one panel exists.
-    local function ModeButton(label, right, mode)
-        local button = CreateFrame("Button", nil, frame)
-        button:SetSize(48, 20)
-        button:SetPoint("TOPRIGHT", right, -6)
-        local shade = button:CreateTexture(nil, "BACKGROUND")
-        shade:SetAllPoints()
-        local text = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        text:SetAllPoints()
-        text:SetText(label)
-        button:SetScript("OnClick", function() onViewChanged(mode) end)
-        return {button = button, shade = shade, text = text}
-    end
-    local single = ModeButton("Single", -81, addon.View.Single)
-    local multi = ModeButton("Multi", -31, addon.View.Multi)
+    local back = CreateFrame("Button", nil, frame)
+    back:SetSize(43, 17)
+    back:SetPoint("TOPRIGHT", -GAP, -3)
+    local backText = back:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    backText:SetAllPoints()
+    backText:SetText("Back")
+    back:SetScript("OnClick", onBack)
+    back:Hide()
 
     local enemy = MakeLabel(frame, "GameFontHighlightSmall", saved.width - 24)
-    enemy:SetPoint("TOPLEFT", GAP, -30)
+    enemy:SetPoint("TOPLEFT", GAP, -5)
     enemy:SetTextColor(0.77, 0.82, 0.87)
     local enemyMarker = frame:CreateTexture(nil, "OVERLAY")
     enemyMarker:SetSize(14, 14)
-    enemyMarker:SetPoint("TOPLEFT", GAP, -29)
+    enemyMarker:SetPoint("TOPLEFT", GAP, -4)
     enemyMarker:Hide()
     local holder = MakeLabel(frame, "GameFontHighlightSmall", saved.width - 24)
-    holder:SetPoint("TOPLEFT", GAP, -46)
+    holder:SetPoint("TOPLEFT", GAP, -20)
     holder:SetTextColor(0.78, 0.66, 0.43)
     local nameHeader = MakeLabel(frame, "GameFontNormalSmall", saved.width - 100)
-    nameHeader:SetPoint("TOPLEFT", GAP, -67)
+    nameHeader:SetPoint("TOPLEFT", GAP, -35)
     nameHeader:SetText("Threat ranking")
     local percentHeader = MakeLabel(frame, "GameFontNormalSmall", 86)
-    percentHeader:SetPoint("TOPRIGHT", -GAP, -67)
+    percentHeader:SetPoint("TOPRIGHT", -GAP, -35)
     percentHeader:SetJustifyH("RIGHT")
     percentHeader:SetText("To pull")
     local empty = MakeLabel(frame, "GameFontHighlightSmall", saved.width - 24)
-    empty:SetPoint("TOPLEFT", GAP, -70)
+    empty:SetPoint("TOPLEFT", GAP, -35)
     if empty.SetWordWrap then empty:SetWordWrap(true) end
     empty:SetTextColor(0.75, 0.80, 0.84)
 
@@ -143,8 +125,7 @@ function addon.CreateWindow(saved, onClose, onViewChanged, onInspect)
         -- Allocate only enough row widgets for the viewport; reuse on scroll.
         for index = #rows + 1, count do
             local line = CreateFrame("Button", nil, frame)
-            line:SetSize(saved.width - 24, ROW_HEIGHT - 3)
-            line:SetPoint("TOPLEFT", GAP, -83 - (index - 1) * ROW_HEIGHT)
+            line:SetSize(200, ROW_HEIGHT - 3)
             local track = line:CreateTexture(nil, "BACKGROUND")
             track:SetAllPoints()
             track:SetColorTexture(0.13, 0.115, 0.09, 0.96)
@@ -183,16 +164,8 @@ function addon.CreateWindow(saved, onClose, onViewChanged, onInspect)
     end
 
     local footer = MakeLabel(frame, "GameFontHighlightSmall", saved.width - 42)
-    footer:SetPoint("BOTTOMLEFT", GAP, 9)
+    footer:SetPoint("BOTTOMLEFT", GAP, 3)
     footer:SetTextColor(0.61, 0.68, 0.73)
-    local resize = CreateFrame("Button", nil, frame)
-    resize:SetSize(16, 16)
-    resize:SetPoint("BOTTOMRIGHT", -3, 3)
-    local grip = resize:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    grip:SetAllPoints()
-    grip:SetText("///")
-    grip:SetTextColor(0.61, 0.68, 0.73)
-
     local scroll = CreateFrame("Slider", nil, frame)
     scroll:SetOrientation("VERTICAL")
     scroll:EnableMouse(true)
@@ -212,119 +185,99 @@ function addon.CreateWindow(saved, onClose, onViewChanged, onInspect)
     scroll:Hide()
 
     local snapshot, offset, maximum = nil, 0, 0
-    local rendering, moving, sizing = false, false, false
-    local dockX, dockY, dockActive
+    local rendering, record = false, nil
 
-    function frame:RestoreFloating()
-        dockX, dockY, dockActive = nil, nil, false
+    function frame:Attach(nextRecord)
+        -- Only addon-owned widgets are reparented and anchored. The
+        -- opaque body masks the existing native list; no native frame's
+        -- visibility, position, scripts, or data are modified.
+        self:Hide()
+        heading:Hide()
+        record = nextRecord
+        self:SetParent(record.container)
         self:ClearAllPoints()
-        if saved.x and saved.y then
-            self:SetPoint("CENTER", UIParent, "CENTER", saved.x, saved.y)
+        self:SetPoint("TOPLEFT", record.header, "BOTTOMLEFT", 0, 0)
+        self:SetPoint("BOTTOMRIGHT", record.container, "BOTTOMRIGHT", 0, 0)
+        -- Above the native list, but still on this native window's strata.
+        self:SetFrameStrata(record.native:GetFrameStrata())
+        self:SetFrameLevel(record.container:GetFrameLevel() + 40)
+        heading:SetParent(record.dropdown)
+        heading:ClearAllPoints()
+        heading:SetAllPoints(record.typeName)
+        heading:SetFrameStrata(record.native:GetFrameStrata())
+        heading:SetFrameLevel(record.dropdown:GetFrameLevel() + 5)
+        offset, snapshot, rendering = 0, nil, false
+    end
+
+    function frame:Detach()
+        self:Hide()
+        heading:Hide()
+        record, snapshot, offset, rendering = nil, nil, 0, false
+    end
+
+    function frame:SetThreatVisible(visible)
+        if not record then return end
+        if visible then
+            self:EnableMouse(addon.NativeMeterInteractive(record))
+            self:EnableMouseWheel(addon.NativeMeterInteractive(record))
+            heading:Show()
+            self:Show()
         else
-            self:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", -34, 190)
+            heading:Hide()
+            self:Hide()
         end
-    end
-
-    function frame:RefreshDock()
-        if moving or sizing or not saved.dockIndex then return end
-        local x, y = addon.GetDockPosition(saved.dockIndex, self:GetWidth(), self:GetHeight())
-        if x and y then
-            -- Anchor only to UIParent; never link addon geometry to native frames.
-            if not dockActive or x ~= dockX or y ~= dockY then
-                self:ClearAllPoints()
-                self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, y)
-                dockX, dockY, dockActive = x, y, true
-            end
-        elseif dockActive then
-            self:RestoreFloating()
-        end
-    end
-
-    function frame:Dock(index)
-        saved.dockIndex = index
-        dockActive = false
-        self:RestoreFloating()
-        self:RefreshDock()
-    end
-
-    function frame:Float()
-        saved.dockIndex = nil
-        self:RestoreFloating()
-    end
-
-    function frame:ResetPosition()
-        saved.x, saved.y, saved.dockIndex = nil, nil, nil
-        self:RestoreFloating()
     end
 
     function frame:ResetScroll()
         offset = 0
     end
 
-    local function SaveFloatingPosition()
-        local x, y = frame:GetCenter()
-        local parentX, parentY = UIParent:GetCenter()
-        if x and y and parentX and parentY then
-            saved.x, saved.y = x - parentX, y - parentY
-            frame:RestoreFloating()
-        end
+    function frame:UpdateHeader(view)
+        headingText:SetText(view == addon.View.Multi and "Threat · Multi" or "Threat · Single")
     end
 
-    frame:RestoreFloating()
-    frame:SetScript("OnDragStart", function(self)
-        -- Dragging undocks explicitly; keep the current onscreen location.
-        saved.dockIndex = nil
-        moving = true
-        self:StartMoving()
-    end)
-    frame:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing()
-        moving = false
-        SaveFloatingPosition()
-    end)
-
-    function frame:Render(nextSnapshot)
+    local function Render(self, nextSnapshot)
         if rendering then return end
         rendering = true
         if nextSnapshot then snapshot = nextSnapshot end
         if not snapshot then rendering = false return end
-        local width, capacity = saved.width, saved.visibleRows
-        local rowHeight = snapshot.multi and OVERVIEW_ROW_HEIGHT or ROW_HEIGHT
-        -- Preserve the saved row preference but shrink the viewport on
-        -- small UI scale/screen combinations so every admitted row is
-        -- reachable by scrolling rather than clipped below the screen.
-        local screenRows = math.max(1, math.min(addon.MaxRows,
-            math.floor((UIParent:GetHeight() - BASE_HEIGHT - 8) / rowHeight)))
-        local minimumRows = math.min(addon.MinRows, screenRows)
-        capacity = math.min(capacity, screenRows)
-        if not sizing then
-            self:SetResizeBounds(addon.MinWidth, BASE_HEIGHT + minimumRows * rowHeight,
-                addon.MaxWidth, BASE_HEIGHT + screenRows * rowHeight)
+        if not record then rendering = false return end
+        local width, height = self:GetWidth(), self:GetHeight()
+        local geometryAPI = {issecretvalue=issecretvalue}
+        if not addon.IsNumber(geometryAPI, width) or not addon.IsNumber(geometryAPI, height)
+            or width < 100 or height < 30 then
+            rendering = false return
         end
-        if sizing then
-            width = math.max(addon.MinWidth, math.min(addon.MaxWidth, self:GetWidth()))
-            capacity = math.max(minimumRows, math.min(screenRows,
-                math.floor((self:GetHeight() - BASE_HEIGHT) / rowHeight + 0.5)))
-        end
-        local visible
-        visible, offset, maximum = addon.VisibleRows(snapshot, capacity, offset)
+        local compact = height < 105
+        local rowHeight = snapshot.multi and not compact and OVERVIEW_ROW_HEIGHT or ROW_HEIGHT
+        local startY = compact and 30 or 48
+        local capacity = math.min(addon.MaxRows, math.max(0, math.floor((height - startY - 15) / rowHeight)))
+        local visible = {}
+        if capacity > 0 then visible, offset, maximum = addon.VisibleRows(snapshot, capacity, offset)
+        else offset, maximum = 0, 0 end
         local hasRows, overflow = #visible > 0, maximum > 0
         local rowWidth = width - 2 * GAP - (overflow and SCROLL_WIDTH or 0)
-        title:SetWidth(width - 142)
-        enemy:SetWidth(width - 24)
-        holder:SetWidth(width - 24)
-        nameHeader:SetWidth(width - 100)
-        empty:SetWidth(width - 24)
-        footer:SetWidth(width - 42)
+        local interactive = addon.NativeMeterInteractive(record)
+        self:EnableMouse(interactive)
+        self:EnableMouseWheel(interactive)
+        scroll:EnableMouse(interactive)
+        back:EnableMouse(interactive)
+        if snapshot.inspected then back:Show() else back:Hide() end
+        enemy:SetWidth(math.max(40, width - 2 * GAP - (snapshot.inspected and 48 or 0)))
+        holder:SetWidth(width - 2 * GAP)
+        nameHeader:SetWidth(math.max(30, width - 100))
+        empty:SetWidth(width - 2 * GAP)
+        footer:SetWidth(width - 2 * GAP)
+        nameHeader:ClearAllPoints()
+        nameHeader:SetPoint("TOPLEFT", GAP, compact and -18 or -35)
         percentHeader:ClearAllPoints()
-        percentHeader:SetPoint("TOPRIGHT", -GAP - (overflow and SCROLL_WIDTH or 0), -67)
+        percentHeader:SetPoint("TOPRIGHT", -GAP - (overflow and SCROLL_WIDTH or 0), compact and -18 or -35)
+        empty:ClearAllPoints()
+        empty:SetPoint("TOPLEFT", GAP, compact and -18 or -35)
+        if compact then holder:Hide() else holder:Show() end
 
-        title:SetText("Threat Meter")
-        single.shade:SetColorTexture(0.32, 0.25, 0.13, saved.viewMode == addon.View.Single and 1 or 0.35)
-        multi.shade:SetColorTexture(0.32, 0.25, 0.13, saved.viewMode == addon.View.Multi and 1 or 0.35)
-        multi.text:SetText(snapshot.inspected and "Back" or "Multi")
         enemy:ClearAllPoints()
-        enemy:SetPoint("TOPLEFT", GAP, -30)
+        enemy:SetPoint("TOPLEFT", GAP, -5)
         enemyMarker:Hide()
         if snapshot.multi then
             local control = snapshot.overviewRole == addon.OverviewRole.Tank
@@ -337,8 +290,8 @@ function addon.CreateWindow(saved, onClose, onViewChanged, onInspect)
             if snapshot.sourceName then source = source .. " (" .. snapshot.sourceName .. ")" end
             if SetMarkerIcon(enemyMarker, snapshot.marker, snapshot.nativeMarker) then
                 enemy:ClearAllPoints()
-                enemy:SetPoint("TOPLEFT", GAP + 18, -30)
-                enemy:SetWidth(width - 42)
+                enemy:SetPoint("TOPLEFT", GAP + 18, -5)
+                enemy:SetWidth(math.max(28, width - 2 * GAP - 18 - (snapshot.inspected and 48 or 0)))
             end
             SetEnemyName(enemy, snapshot.enemyName or "No enemy", snapshot.nativeName, source .. ": ")
             if snapshot.multipleHolders then
@@ -356,7 +309,7 @@ function addon.CreateWindow(saved, onClose, onViewChanged, onInspect)
         else
             nameHeader:Hide()
             percentHeader:Hide()
-            empty:SetText(snapshot.message or "No threat data.")
+            empty:SetText(capacity == 0 and #snapshot.rows > 0 and "Enlarge the native meter to see threat." or (snapshot.message or "No threat data."))
             empty:Show()
         end
 
@@ -366,25 +319,25 @@ function addon.CreateWindow(saved, onClose, onViewChanged, onInspect)
             if row then
                 view.frame:SetSize(rowWidth, rowHeight - 3)
                 view.frame:ClearAllPoints()
-                view.frame:SetPoint("TOPLEFT", GAP, -83 - (index - 1) * rowHeight)
+                view.frame:SetPoint("TOPLEFT", GAP, -startY - (index - 1) * rowHeight)
                 local text, level, color
                 view.member:ClearAllPoints()
                 view.member:SetTextColor(0.94, 0.95, 0.96)
                 if snapshot.multi then
                     view.key = row.key
-                    view.frame:EnableMouse(true)
-                    view.frame:EnableMouseWheel(true)
+                    view.frame:EnableMouse(interactive)
+                    view.frame:EnableMouseWheel(interactive)
                     local hasMarker = SetMarkerIcon(view.icon, row.marker, row.nativeMarker)
                     local inset = hasMarker and 25 or 6
                     -- Names and markers are the primary information. Only
                     -- show a second line when the holder was confirmed.
-                    view.member:SetWidth(rowWidth - inset - 82)
+                    view.member:SetWidth(math.max(15, rowWidth - inset - 82))
                     SetEnemyName(view.member, row.name, row.nativeName)
-                    if row.holder then
+                    if row.holder and not compact then
                         view.member:SetPoint("TOPLEFT", inset, -2)
                         view.sub:ClearAllPoints()
                         view.sub:SetPoint("BOTTOMLEFT", inset, 2)
-                        view.sub:SetWidth(rowWidth - inset - 82)
+                        view.sub:SetWidth(math.max(15, rowWidth - inset - 82))
                         view.sub:SetText("Aggro: " .. row.holder)
                         view.sub:Show()
                     else
@@ -404,7 +357,7 @@ function addon.CreateWindow(saved, onClose, onViewChanged, onInspect)
                     local hasIcon = SetClassIcon(view.icon, row)
                     local inset = hasIcon and 25 or 6
                     view.member:SetPoint("LEFT", inset, 0)
-                    view.member:SetWidth(rowWidth - inset - 82)
+                    view.member:SetWidth(math.max(15, rowWidth - inset - 82))
                     view.member:SetText(tostring(row.rank) .. ". " .. row.name)
                     if row.isPlayer then view.member:SetTextColor(0.52, 0.94, 0.92) end
                     level = addon.WarningLevel(row, saved)
@@ -440,6 +393,8 @@ function addon.CreateWindow(saved, onClose, onViewChanged, onInspect)
         end
 
         if overflow then
+            scroll:ClearAllPoints()
+            scroll:SetPoint("TOPRIGHT", -GAP, -startY)
             scroll:SetHeight(math.max(18, #visible * rowHeight - 3))
             scroll:SetMinMaxValues(0, maximum)
             scroll:SetValue(offset)
@@ -464,11 +419,15 @@ function addon.CreateWindow(saved, onClose, onViewChanged, onInspect)
         else
             footer:SetText("")
         end
-        if not sizing then
-            self:SetSize(width, hasRows and (BASE_HEIGHT + #visible * rowHeight) or EMPTY_HEIGHT)
-        end
         rendering = false
-        self:RefreshDock()
+    end
+
+    function frame:Render(nextSnapshot)
+        local ok = pcall(Render, self, nextSnapshot)
+        if not ok then
+            self:Detach()
+            onFailure()
+        end
     end
 
     local function ScrollTo(value)
@@ -477,26 +436,13 @@ function addon.CreateWindow(saved, onClose, onViewChanged, onInspect)
         frame:Render()
     end
     scrollAction = function(delta) ScrollTo(offset - delta) end
-    frame:SetScript("OnMouseWheel", function(_, delta) scrollAction(delta) end)
+    frame:SetScript("OnMouseWheel", function(_, delta)
+        if addon.NativeMeterInteractive(record) then scrollAction(delta) end
+    end)
     scroll:SetScript("OnValueChanged", function(_, value) ScrollTo(value) end)
 
-    resize:SetScript("OnMouseDown", function(_, button)
-        if button ~= "LeftButton" then return end
-        sizing = true
-        frame:StartSizing("BOTTOMRIGHT")
-    end)
-    resize:SetScript("OnMouseUp", function()
-        if not sizing then return end
-        frame:StopMovingOrSizing()
-        saved.width = math.max(addon.MinWidth, math.min(addon.MaxWidth, math.floor(frame:GetWidth() + 0.5)))
-        saved.visibleRows = math.max(addon.MinRows, math.min(addon.MaxRows,
-            math.floor((frame:GetHeight() - BASE_HEIGHT) / (snapshot and snapshot.multi and OVERVIEW_ROW_HEIGHT or ROW_HEIGHT) + 0.5)))
-        sizing = false
-        frame:Render()
-        if not saved.dockIndex then SaveFloatingPosition() end
-    end)
     frame:SetScript("OnSizeChanged", function()
-        if sizing then frame:Render() end
+        if record and frame:IsVisible() then frame:Render() end
     end)
 
     frame:Hide()

@@ -1,7 +1,7 @@
 # AGENTS.md — Threat Meter
 
 ## Mission
-Build a lightweight, standalone threat meter for WoW Forever. Present client-provided threat data clearly alongside, not in place of, the native damage/healing meters.
+Build a lightweight, standalone threat meter for WoW Forever. Present client-provided threat data in the selected existing native meter window, without replacing the native damage/healing meter engine.
 
 ## Before editing
 Read ADDON_SPEC.md, PRODUCTIONPLAN.md, current implementation and tests. Inspect git status and branch. Preserve unrelated work. The owner is the product/design authority; ask before materially expanding scope.
@@ -9,7 +9,7 @@ Read ADDON_SPEC.md, PRODUCTIONPLAN.md, current implementation and tests. Inspect
 ## Development principles
 - Target actual WoW Forever 1.60.1, interface 16001, first. Confirm behavior in the live client before marking a release stable.
 - Use only supported WoW APIs. Treat secret/restricted values as unavailable and never infer or bypass them. No combat-log reconstruction or automation.
-- Standalone Lua, native frames and per-character SavedVariables. No external dependencies. Use only the supported Blizzard menu extension point; never replace the native meter, monkey-patch its methods, modify its data providers or change another addon.
+- Standalone Lua, native frames and per-character SavedVariables. No external dependencies. Use the supported Blizzard menu extension point. The owner-approved v0.3 in-place mode may anchor addon-owned presentation widgets to a verified existing native session window and securely post-hook lifecycle/category notifications. Never modify the native meter enum, providers, saved session data, scripts, methods, controls, or another addon. Native stock UI remains in place and is revealed on exit. Treat the presentation adapter as experimental, feature-detect the native layout, and fail closed to the stock meter.
 - Keep core data logic testable without WoW globals. Use descriptive function names, explicit branches, comments and small focused commits.
 - Minimize work when hidden. Preserve user preferences; disclose any settings migration.
 - Never promise complete threat coverage beyond accessible unit tokens.
