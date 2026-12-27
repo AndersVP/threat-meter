@@ -2,6 +2,7 @@
 local addonName, addon = ...
 local frame = CreateFrame("Frame")
 local window, settings
+local menuRegistered = false
 local elapsedSinceUpdate = 0
 local api = {
     issecretvalue = issecretvalue,
@@ -12,6 +13,7 @@ local api = {
     UnitIsFriend = UnitIsFriend,
     UnitIsUnit = UnitIsUnit,
     UnitName = UnitName,
+    UnitClass = UnitClass,
     IsInRaid = IsInRaid,
     GetNumGroupMembers = GetNumGroupMembers,
     GetNumSubgroupMembers = GetNumSubgroupMembers,
@@ -24,7 +26,7 @@ end
 
 local function Refresh()
     if not window or not window:IsShown() then return end
-    local snapshot = addon.BuildSnapshot(api, addon.MaxRows)
+    local snapshot = addon.BuildSnapshot(api)
     window:Render(snapshot)
     elapsedSinceUpdate = 0
 end
@@ -45,6 +47,20 @@ local function SetEnabled(enabled)
     pcall(addon.RefreshSettings, Settings)
 end
 
+-- Menu registration can happen before or after Blizzard_Menu loads.
+local function TryRegisterMenu()
+    if menuRegistered or not window then return end
+    menuRegistered = addon.RegisterMeterMenu(Menu, function(index)
+        window:Dock(index)
+        SetEnabled(true)
+    end, function()
+        window:Float()
+        SetEnabled(true)
+    end, function()
+        SetEnabled(false)
+    end)
+end
+
 local function HandleCommand(message)
     local command = string.lower(string.match(message or "", "^%s*(.-)%s*$"))
     if command == "" or command == "toggle" then
@@ -53,6 +69,9 @@ local function HandleCommand(message)
         SetEnabled(true)
     elseif command == "hide" or command == "off" then
         SetEnabled(false)
+    elseif command == "float" then
+        window:Float()
+        SetEnabled(true)
     elseif command == "reset" then
         window:ResetPosition()
     elseif command == "options" then
@@ -64,9 +83,10 @@ local function HandleCommand(message)
         end
     elseif command == "status" then
         PrintMessage("Enabled: " .. (settings.enabled and "yes" or "no")
-            .. "; combat only: " .. (settings.combatOnly and "yes" or "no") .. ".")
+            .. "; combat only: " .. (settings.combatOnly and "yes" or "no")
+            .. "; dock: " .. (settings.dockIndex and tostring(settings.dockIndex) or "floating") .. ".")
     else
-        PrintMessage("Commands: /threatmeter show | hide | toggle | reset | options | status")
+        PrintMessage("Commands: /threatmeter show | hide | toggle | float | reset | options | status")
     end
 end
 
@@ -91,8 +111,17 @@ frame:SetScript("OnEvent", function(self, event, loadedAddonName)
         if not success or not registered then
             PrintMessage("Settings page unavailable. Use /threatmeter show or hide.")
         end
-        self:UnregisterEvent("ADDON_LOADED")
+        TryRegisterMenu()
+        if menuRegistered then self:UnregisterEvent("ADDON_LOADED") end
+    elseif event == "ADDON_LOADED" then
+        TryRegisterMenu()
+        if menuRegistered then self:UnregisterEvent("ADDON_LOADED") end
     elseif window then
+        if event == "PLAYER_ENTERING_WORLD" and not menuRegistered then
+            TryRegisterMenu()
+            if menuRegistered then self:UnregisterEvent("ADDON_LOADED") end
+        end
+        if event == "PLAYER_TARGET_CHANGED" then window:ResetScroll() end
         ApplyVisibility()
     end
 end)
