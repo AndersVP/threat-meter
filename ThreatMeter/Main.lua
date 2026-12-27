@@ -15,6 +15,8 @@ local api = {
     UnitIsFriend = UnitIsFriend,
     UnitIsUnit = UnitIsUnit,
     UnitName = UnitName,
+    GetRaidTargetIndex = GetRaidTargetIndex,
+    UnitThreatSituation = UnitThreatSituation,
     UnitGUID = UnitGUID,
     UnitAffectingCombat = UnitAffectingCombat,
     GetNamePlates = C_NamePlate and C_NamePlate.GetNamePlates,
@@ -43,7 +45,7 @@ local function Refresh()
             inspectionNotice = "Enemy no longer available."
         end
         if enemy then
-            snapshot = addon.BuildEnemySnapshot(api, settings, enemy.token,
+            snapshot = addon.BuildEnemySnapshot(api, settings, enemy.queryToken or enemy.token,
                 enemy.guid and "Inspect" or "Nameplate", nil, units)
             snapshot.inspected = true
             snapshot.enemyKey = enemy.key
@@ -187,6 +189,7 @@ frame:RegisterEvent("PLAYER_ROLES_ASSIGNED")
 frame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 frame:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
 frame:RegisterEvent("GROUP_ROSTER_UPDATE")
+frame:RegisterEvent("RAID_TARGET_UPDATE")
 frame:RegisterEvent("PLAYER_REGEN_DISABLED")
 frame:RegisterEvent("PLAYER_REGEN_ENABLED")
 frame:SetScript("OnEvent", function(self, event, loadedAddonName)
@@ -233,7 +236,7 @@ frame:SetScript("OnEvent", function(self, event, loadedAddonName)
         -- half-second tick. Combat and world changes still update visibility.
         if settings.viewMode == addon.View.Multi and (event == "PLAYER_TARGET_CHANGED"
             or event == "PLAYER_FOCUS_CHANGED" or event == "PLAYER_ROLES_ASSIGNED"
-            or event == "GROUP_ROSTER_UPDATE") then return end
+            or event == "GROUP_ROSTER_UPDATE" or event == "RAID_TARGET_UPDATE") then return end
         if settings.viewMode == addon.View.Single and ((event == "PLAYER_TARGET_CHANGED" and settings.sourceMode == addon.Source.Target)
             or (event == "PLAYER_FOCUS_CHANGED" and settings.sourceMode == addon.Source.Focus)) then
             window:ResetScroll()

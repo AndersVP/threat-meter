@@ -11,18 +11,19 @@ local function IsSecret(value) return rawequal(value, secret) end
 local units = {
     player = {name = "Healer", friendly = true, player = true},
     party1 = {name = "Tank", friendly = true, player = true},
-    nameplate1 = {name = "Guard", guid = "a", hostile = true, combat = true},
+    nameplate1 = {name = "Guard", guid = "a", hostile = true, combat = true, marker = 8},
     nameplate2 = {name = "Guard", guid = "b", hostile = true, combat = true},
-    nameplate3 = {name = secret, guid = secret, hostile = true, combat = true},
+    nameplate3 = {name = secret, guid = secret, hostile = true, combat = true, marker = secret},
     nameplate4 = {name = "Idle creature", guid = "d", hostile = true},
     nameplate5 = {name = "Dead", guid = "e", hostile = true, dead = true},
     nameplate6 = {name = "Friendly", friendly = true},
     nameplate7 = {name = "Enemy player", hostile = true, player = true},
 }
 units.target, units.focus, units.party1target = units.nameplate1, units.nameplate3, units.nameplate2
-units.nameplate1target, units.nameplate2target, units.nameplate3target = units.party1, units.player, units.party1
+units.nameplate1target, units.nameplate2target, units.nameplate3target, units.targettarget = units.party1, units.player, units.party1, units.party1
 local nameplates = {"nameplate1","nameplate2","nameplate3","nameplate4","nameplate5","nameplate6","nameplate7","nameplate1",secret,"party1"}
-local queries, aliasChecks = 0, 0
+local queries, aliasChecks, stateQueries = 0, 0, 0
+local fallbackStatus = secret
 local values = {
     nameplate1 = {player={false,1,94,122,secret}, nameplate1target={true,3,100,100,1000}},
     nameplate2 = {player={true,2,100,100,1000}},
@@ -45,6 +46,11 @@ local api = {
     UnitIsFriend = function(_,token) return units[token] and units[token].friendly == true end,
     UnitGUID = function(token) return units[token] and units[token].guid end,
     UnitName = function(token) return units[token] and units[token].name end,
+    GetRaidTargetIndex = function(token) return units[token] and units[token].marker end,
+    UnitThreatSituation = function(unit, enemy)
+        stateQueries = stateQueries + 1
+        if unit == "player" and enemy == "nameplate3" then return fallbackStatus end
+    end,
     UnitAffectingCombat = function(token) return units[token] and units[token].combat == true end,
     UnitIsUnit = function(a,b)
         aliasChecks = aliasChecks + 1
@@ -57,6 +63,10 @@ local api = {
     UnitDetailedThreatSituation = function(unit,enemy)
         queries = queries + 1
         local state = values[enemy] and values[enemy][unit]
+        -- The same selected enemy is readable through its target alias.
+        if enemy == "target" then
+            state = values.nameplate1[unit == "targettarget" and "nameplate1target" or unit]
+        end
         if state then return table.unpack(state, 1, 5) end
     end,
 }
@@ -66,18 +76,33 @@ local roster = addon.CollectGroupUnits(api)
 local candidates, ambiguous, limited = addon.DiscoverEnemies(api, roster)
 assert(#candidates == 4 and ambiguous == 1 and limited == 0, "dedupe, no dead/friendly/PvP, skip ambiguous alias")
 assert(candidates[1].guid == "a" and candidates[2].guid == "b", "same-name enemies remain distinct")
-assert(candidates[3].guid == nil and candidates[3].name == "Enemy (nameplate3)" and candidates[3].inspectable)
+assert(candidates[1].queryToken == "target" and candidates[1].marker == 8, "selected proven alias preferred")
+assert(candidates[3].guid == nil and candidates[3].name == "Unknown enemy" and candidates[3].inspectable)
+assert(rawequal(candidates[3].nativeName.value, secret) and rawequal(candidates[3].nativeMarker.value, secret), "opaque presentation only")
 local overview = addon.BuildOverview(api, settings, roster, candidates, ambiguous, limited)
 assert(#overview.rows == 3 and overview.rows[1].token == "nameplate2", "own aggro first, idle omitted")
 assert(overview.rows[1].display == "AGGRO" and overview.rows[1].holder == "You")
 assert(overview.rows[2].display == "94% !" and overview.rows[2].holder == "Tank", "readable scaled without raw")
-assert(overview.rows[3].display == "—" and overview.rows[3].holder == nil, "no invented data nor target-as-aggro")
+assert(overview.rows[3].display == "NO DATA" and overview.rows[3].holder == nil, "no invented data nor target-as-aggro")
 assert(overview.partialCount > 0 and overview.ambiguous == 1)
 assert(queries <= #candidates * 2, "overview queries at most player and one verified holder per enemy")
+-- Even with restricted detailed threat, a readable native state may be
+-- available. It must not be presented as a numeric bar or percentage.
+fallbackStatus = 1
+local stateOnly = addon.BuildOverview(api, settings, roster, candidates, ambiguous, limited)
+assert(stateOnly.rows[3].display == "HIGH" and not stateOnly.rows[3].barFraction)
+assert(stateOnly.rows[3].pullPercent == nil and stateOnly.rows[3].level == "warning")
+fallbackStatus = 0
+stateOnly = addon.BuildOverview(api, settings, roster, candidates, ambiguous, limited)
+assert(stateOnly.rows[3].display == "LOW" and stateOnly.rows[3].pullPercent == nil)
+fallbackStatus = 2
+stateOnly = addon.BuildOverview(api, settings, roster, candidates, ambiguous, limited)
+assert(stateOnly.rows[1].display == "AGGRO" and stateOnly.rows[2].display == "AGGRO")
+fallbackStatus = secret
 settings.overviewRole = addon.OverviewRole.Tank
 overview = addon.BuildOverview(api, settings, roster, candidates, ambiguous, limited)
 assert(overview.rows[1].display == "NOT YOURS" and overview.rows[2].display == "AT RISK")
-assert(overview.rows[3].display == "—", "restricted tank state stays unknown")
+assert(overview.rows[3].display == "NO DATA", "restricted tank state stays unknown")
 
 -- GUID selection survives a token move but cannot silently follow reused
 -- slots. A restricted-GUID selection is lease-limited to its nameplate.
