@@ -1,13 +1,14 @@
 ## Interface: 16001
 ## Title: Threat Meter
-## Notes: Live group threat and aggro for your target or friendly target's enemy.
+## Notes: Live group threat and multi-enemy aggro overview.
 ## Author: Chuckle Warriors
-## Version: 0.1.2-dev
+## Version: 0.2.0-dev
 ## IconTexture: Interface\Icons\Ability_Tracking
 ## X-Website: https://github.com/AndersVP/threat-meter
 ## SavedVariablesPerCharacter: CWThreatMeterSettings
 
 Core.lua
+Multi.lua
 Integration.lua
 UI.lua
 Options.lua

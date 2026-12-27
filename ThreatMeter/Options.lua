@@ -7,7 +7,8 @@ local settingIDs = {
     showPets = "CWThreatMeter_ShowPets",
     sourceMode = "CWThreatMeter_SourceMode",
     warningAt = "CWThreatMeter_WarningAt",
-    dangerAt = "CWThreatMeter_DangerAt"
+    dangerAt = "CWThreatMeter_DangerAt",
+    overviewRole = "CWThreatMeter_OverviewRole"
 }
 local registeredIDs = {}
 
@@ -46,7 +47,7 @@ function addon.RegisterSettings(api, saved, onChanged)
     -- an optional widget is missing, the slash commands remain available.
     if api.VarType.Number and type(api.CreateDropdown) == "function"
         and type(api.CreateControlTextContainer) == "function" then
-        local source = Proxy("sourceMode", api.VarType.Number, "Track enemy using", addon.Source.Target,
+        local source = Proxy("sourceMode", api.VarType.Number, "Single target source", addon.Source.Target,
             function(value)
                 if type(value) == "number" and addon.SourceNames[value] then saved.sourceMode = value end
             end)
@@ -56,7 +57,19 @@ function addon.RegisterSettings(api, saved, onChanged)
             choices:Add(addon.Source.Focus, "Focus", "Your hostile focus or a friendly focus unit's enemy.")
             choices:Add(addon.Source.Tank, "Assigned tank", "A readable assigned tank's enemy; focus an assigned tank if multiple tanks are present.")
             return choices:GetData()
-        end, "Choose which enemy the meter monitors. Does not change your actual target or focus.")
+        end, "Choose which enemy the single-target meter monitors. Does not change your actual target or focus.")
+        local role = Proxy("overviewRole", api.VarType.Number, "Multi-target priority", addon.OverviewRole.Personal,
+            function(value)
+                if value == addon.OverviewRole.Personal or value == addon.OverviewRole.Tank then
+                    saved.overviewRole = value
+                end
+            end)
+        api.CreateDropdown(newCategory, role, function()
+            local choices = api.CreateControlTextContainer()
+            choices:Add(addon.OverviewRole.Personal, "Healer / DPS", "Prioritize enemies attacking you or near your own pull threshold.")
+            choices:Add(addon.OverviewRole.Tank, "Tank control", "Prioritize enemies not controlled by you, then insecure tanking.")
+            return choices:GetData()
+        end, "Changes multi-target ordering only. An enemy controlled by another tank may be intentional.")
     end
 
     if api.VarType.Number and type(api.CreateSliderOptions) == "function" and type(api.CreateSlider) == "function" then

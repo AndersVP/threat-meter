@@ -150,6 +150,13 @@ function addon.SelectEnemy(api, mode, units)
         "Select an enemy or a friendly player fighting one."
 end
 
+-- Shared guarded readers for the multi-enemy overview.
+addon.IsSecret, addon.Readable, addon.SafeCall = IsSecret, Readable, SafeCall
+addon.IsNumber, addon.IsEnemyNPC, addon.ResolveEnemy = IsNumber, IsEnemyNPC, ResolveEnemy
+
+addon.View = { Single = 1, Multi = 2 }
+addon.OverviewRole = { Personal = 1, Tank = 2 }
+
 function addon.ReadThreat(api, unit, enemy)
     if type(api.UnitDetailedThreatSituation) ~= "function" then
         return nil, "unavailable"
@@ -210,6 +217,15 @@ function addon.BuildSnapshot(api, settings)
     local enemy, sourceLabel, selectionMessage, sourceName = addon.SelectEnemy(api, mode, units)
     if not enemy then
         return { rows = {}, sourceLabel = sourceLabel, sourceName = sourceName, message = selectionMessage }
+    end
+    return addon.BuildEnemySnapshot(api, settings, enemy, sourceLabel, sourceName, units)
+end
+
+-- The inspector passes a validated current enemy token; no target action.
+function addon.BuildEnemySnapshot(api, settings, enemy, sourceLabel, sourceName, units)
+    settings = type(settings) == "table" and settings or {}
+    if not enemy or not IsEnemyNPC(api, enemy) then
+        return {rows = {}, sourceLabel = sourceLabel, message = "Enemy is no longer available."}
     end
     local enemyName = SafeCall(api, "UnitName", enemy)
     if type(enemyName) ~= "string" or enemyName == "" then
@@ -375,6 +391,8 @@ function addon.NormalizeSettings(saved)
     if type(saved.enabled) ~= "boolean" then saved.enabled = true end
     if type(saved.combatOnly) ~= "boolean" then saved.combatOnly = false end
     if type(saved.showPets) ~= "boolean" then saved.showPets = true end
+    if saved.viewMode ~= addon.View.Multi then saved.viewMode = addon.View.Single end
+    if saved.overviewRole ~= addon.OverviewRole.Tank then saved.overviewRole = addon.OverviewRole.Personal end
     if type(saved.sourceMode) ~= "number" or not addon.SourceNames[saved.sourceMode] then saved.sourceMode = addon.Source.Target end
     saved.warningAt = Threshold(saved.warningAt, addon.DefaultWarning, 5, 95)
     saved.dangerAt = Threshold(saved.dangerAt, addon.DefaultDanger, 10, 100)

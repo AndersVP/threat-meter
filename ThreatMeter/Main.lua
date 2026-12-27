@@ -3,7 +3,8 @@ local addonName, addon = ...
 local frame = CreateFrame("Frame")
 local window, settings
 local menuRegistered = false
-local lastEnemyKey, lastSourceMode
+local lastEnemyKey, lastSourceMode, lastView
+local inspected, clickRows, inspectionNotice = nil, {}, nil
 local elapsedSinceUpdate = 0
 local api = {
     issecretvalue = issecretvalue,
@@ -15,6 +16,8 @@ local api = {
     UnitIsUnit = UnitIsUnit,
     UnitName = UnitName,
     UnitGUID = UnitGUID,
+    UnitAffectingCombat = UnitAffectingCombat,
+    GetNamePlates = C_NamePlate and C_NamePlate.GetNamePlates,
     UnitGroupRolesAssigned = UnitGroupRolesAssigned,
     GetPartyAssignment = GetPartyAssignment,
     UnitClass = UnitClass,
@@ -30,11 +33,38 @@ end
 
 local function Refresh()
     if not window or not window:IsShown() then return end
-    local snapshot = addon.BuildSnapshot(api, settings)
-    if snapshot.enemyKey ~= lastEnemyKey or settings.sourceMode ~= lastSourceMode then
+    local snapshot
+    if settings.viewMode == addon.View.Multi then
+        local units = addon.CollectGroupUnits(api)
+        local candidates, ambiguous, limited = addon.DiscoverEnemies(api, units)
+        local enemy = addon.FindInspectedEnemy(candidates, inspected)
+        if inspected and not enemy then
+            inspected = nil
+            inspectionNotice = "Enemy no longer available."
+        end
+        if enemy then
+            snapshot = addon.BuildEnemySnapshot(api, settings, enemy.token,
+                enemy.guid and "Inspect" or "Nameplate", nil, units)
+            snapshot.inspected = true
+            snapshot.enemyKey = enemy.key
+            clickRows = {}
+        else
+            snapshot = addon.BuildOverview(api, settings, units, candidates, ambiguous, limited)
+            snapshot.notice = inspectionNotice
+            inspectionNotice = nil
+            snapshot.enemyKey = "overview"
+            clickRows = {}
+            for _, row in ipairs(snapshot.rows) do clickRows[row.key] = row end
+        end
+    else
+        inspected, clickRows, inspectionNotice = nil, {}, nil
+        snapshot = addon.BuildSnapshot(api, settings)
+    end
+    if snapshot.enemyKey ~= lastEnemyKey or settings.sourceMode ~= lastSourceMode
+        or settings.viewMode ~= lastView then
         window:ResetScroll()
     end
-    lastEnemyKey, lastSourceMode = snapshot.enemyKey, settings.sourceMode
+    lastEnemyKey, lastSourceMode, lastView = snapshot.enemyKey, settings.sourceMode, settings.viewMode
     window:Render(snapshot)
     elapsedSinceUpdate = 0
 end
@@ -47,6 +77,23 @@ local function ApplyVisibility()
     else
         window:Hide()
     end
+end
+
+local function SetView(view)
+    settings.viewMode = view
+    inspected, clickRows, inspectionNotice = nil, {}, nil
+    if window then window:ResetScroll() end
+    ApplyVisibility()
+end
+
+local function InspectEnemy(key)
+    local row = clickRows[key]
+    if not row or not row.inspectable then
+        PrintMessage("Enemy identity unavailable. Use Single target or select a visible nameplate.")
+        return
+    end
+    inspected = {guid = row.guid, token = row.token, plate = row.plate}
+    Refresh()
 end
 
 local function SetEnabled(enabled)
@@ -66,6 +113,12 @@ local function TryRegisterMenu()
         SetEnabled(true)
     end, function()
         SetEnabled(false)
+    end, function(index)
+        if index then window:Dock(index) else window:Float() end
+        settings.viewMode = addon.View.Multi
+        inspected, clickRows, inspectionNotice = nil, {}, nil
+        window:ResetScroll()
+        SetEnabled(true)
     end)
 end
 
@@ -80,9 +133,15 @@ local function HandleCommand(message)
     elseif command == "target" or command == "focus" or command == "tank" then
         settings.sourceMode = command == "target" and addon.Source.Target
             or command == "focus" and addon.Source.Focus or addon.Source.Tank
-        ApplyVisibility()
+        SetView(addon.View.Single)
         pcall(addon.RefreshSettings, Settings)
         PrintMessage("Tracking: " .. addon.SourceNames[settings.sourceMode] .. ".")
+    elseif command == "single" or command == "multi" then
+        SetView(command == "multi" and addon.View.Multi or addon.View.Single)
+    elseif command == "personal" or command == "control" then
+        settings.overviewRole = command == "control" and addon.OverviewRole.Tank or addon.OverviewRole.Personal
+        SetView(addon.View.Multi)
+        pcall(addon.RefreshSettings, Settings)
     elseif command == "pets" then
         settings.showPets = not settings.showPets
         window:ResetScroll()
@@ -111,11 +170,12 @@ local function HandleCommand(message)
         PrintMessage("Enabled: " .. (settings.enabled and "yes" or "no")
             .. "; combat only: " .. (settings.combatOnly and "yes" or "no")
             .. "; dock: " .. (settings.dockIndex and tostring(settings.dockIndex) or "floating")
+            .. "; view: " .. (settings.viewMode == addon.View.Multi and "multiple" or "single")
             .. "; tracking: " .. addon.SourceNames[settings.sourceMode]
             .. "; pets: " .. (settings.showPets and "shown" or "hidden")
             .. "; warning/danger: " .. settings.warningAt .. "%/" .. settings.dangerAt .. "%.")
     else
-        PrintMessage("Commands: /threatmeter show | hide | toggle | float | reset | options | status | target | focus | tank | pets | warning <percent> | danger <percent>")
+        PrintMessage("Commands: /threatmeter show | hide | toggle | float | reset | options | status | target | focus | tank | single | multi | personal | control | pets | warning <percent> | danger <percent>")
     end
 end
 
@@ -124,6 +184,8 @@ frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 frame:RegisterEvent("PLAYER_TARGET_CHANGED")
 frame:RegisterEvent("PLAYER_FOCUS_CHANGED")
 frame:RegisterEvent("PLAYER_ROLES_ASSIGNED")
+frame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+frame:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
 frame:RegisterEvent("GROUP_ROSTER_UPDATE")
 frame:RegisterEvent("PLAYER_REGEN_DISABLED")
 frame:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -131,7 +193,7 @@ frame:SetScript("OnEvent", function(self, event, loadedAddonName)
     if event == "ADDON_LOADED" and loadedAddonName == addonName then
         CWThreatMeterSettings = addon.NormalizeSettings(CWThreatMeterSettings)
         settings = CWThreatMeterSettings
-        window = addon.CreateWindow(settings, function() SetEnabled(false) end)
+        window = addon.CreateWindow(settings, function() SetEnabled(false) end, SetView, InspectEnemy)
         window:SetScript("OnUpdate", function(self, elapsed)
             elapsedSinceUpdate = elapsedSinceUpdate + elapsed
             if elapsedSinceUpdate >= 0.5 then Refresh() end
@@ -148,12 +210,32 @@ frame:SetScript("OnEvent", function(self, event, loadedAddonName)
         TryRegisterMenu()
         if menuRegistered then self:UnregisterEvent("ADDON_LOADED") end
     elseif window then
+        if event == "NAME_PLATE_UNIT_ADDED" or event == "NAME_PLATE_UNIT_REMOVED" then
+            -- Do not query on each nameplate event; the next visible tick
+            -- refreshes. Invalidate slot-only identity before another click.
+            if addon.InspectionInvalidated(api, inspected, loadedAddonName) then
+                inspected = nil
+                inspectionNotice = "Nameplate changed; inspection ended."
+            end
+            for key, row in pairs(clickRows) do
+                if addon.InspectionInvalidated(api, row, loadedAddonName) then clickRows[key] = nil end
+            end
+            return
+        end
+        if event == "PLAYER_ENTERING_WORLD" then
+            inspected, clickRows, inspectionNotice = nil, {}, nil
+        end
         if event == "PLAYER_ENTERING_WORLD" and not menuRegistered then
             TryRegisterMenu()
             if menuRegistered then self:UnregisterEvent("ADDON_LOADED") end
         end
-        if (event == "PLAYER_TARGET_CHANGED" and settings.sourceMode == addon.Source.Target)
-            or (event == "PLAYER_FOCUS_CHANGED" and settings.sourceMode == addon.Source.Focus) then
+        -- Roster/selection churn in multi mode is coalesced into its next
+        -- half-second tick. Combat and world changes still update visibility.
+        if settings.viewMode == addon.View.Multi and (event == "PLAYER_TARGET_CHANGED"
+            or event == "PLAYER_FOCUS_CHANGED" or event == "PLAYER_ROLES_ASSIGNED"
+            or event == "GROUP_ROSTER_UPDATE") then return end
+        if settings.viewMode == addon.View.Single and ((event == "PLAYER_TARGET_CHANGED" and settings.sourceMode == addon.Source.Target)
+            or (event == "PLAYER_FOCUS_CHANGED" and settings.sourceMode == addon.Source.Focus)) then
             window:ResetScroll()
         end
         ApplyVisibility()

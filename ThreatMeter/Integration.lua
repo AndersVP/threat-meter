@@ -31,7 +31,7 @@ function addon.FindMeterIndex(owner)
     end
 end
 
-function addon.RegisterMeterMenu(menu, onDock, onFloat, onHide)
+function addon.RegisterMeterMenu(menu, onDock, onFloat, onHide, onMulti)
     if type(menu) ~= "table" or type(menu.ModifyMenu) ~= "function" then return false end
     local success = pcall(menu.ModifyMenu, MENU_TAG, function(owner, root)
         local index = addon.FindMeterIndex(owner)
@@ -39,6 +39,7 @@ function addon.RegisterMeterMenu(menu, onDock, onFloat, onHide)
         if index then
             threat:CreateButton("Show docked", function() onDock(index) end)
         end
+        if onMulti then threat:CreateButton("Show multiple targets", function() onMulti(index) end) end
         threat:CreateButton("Show floating", onFloat)
         threat:CreateButton("Hide", onHide)
     end)
