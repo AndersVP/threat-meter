@@ -1,0 +1,185 @@
+-- Run from project root: lua tests/test_target_bar.lua
+local addon = {}
+assert(loadfile("ThreatMeter/Core.lua"))("ThreatMeter", addon)
+assert(loadfile("ThreatMeter/Multi.lua"))("ThreatMeter", addon)
+assert(loadfile("ThreatMeter/TargetBar.lua"))("ThreatMeter", addon)
+
+local secret = setmetatable({}, {
+    __tostring = function() error("secret formatting") end,
+    __lt = function() error("secret math") end,
+    __eq = function() error("secret comparison") end
+})
+local function IsSecret(value) return rawequal(value, secret) end
+
+local function Region(parent)
+    local region = {parent = parent, shown = true, scripts = {}, children = {}}
+    function region:SetSize(width, height) self.width, self.height = width, height end
+    function region:SetWidth(width) self.width = width end
+    function region:SetPoint(...) self.point = {...} end
+    function region:ClearAllPoints() self.point = nil end
+    function region:SetAllPoints() end
+    function region:SetColorTexture(...) self.color = {...} end
+    function region:SetTextColor(...) self.textColor = {...} end
+    function region:SetShadowColor(...) end
+    function region:SetShadowOffset(...) end
+    function region:SetText(text) self.text = text end
+    function region:SetParent(nextParent)
+        if nextParent and nextParent.reject then error("attachment refused") end
+        self.parent = nextParent
+    end
+    function region:SetFrameLevel(level) self.level = level end
+    function region:SetFrameStrata(strata) self.strata = strata end
+    function region:EnableMouse(value) self.mouse = value end
+    function region:Show() self.shown = true end
+    function region:Hide() self.shown = false end
+    function region:IsVisible() return self.shown and (not self.parent or self.parent:IsVisible()) end
+    function region:SetScript(event, callback) self.scripts[event] = callback end
+    function region:CreateTexture()
+        local child = Region(self)
+        self.children[#self.children+1] = child
+        return child
+    end
+    function region:CreateFontString() return self:CreateTexture() end
+    return region
+end
+UIParent = Region()
+local bar
+CreateFrame = function(_, _, parent)
+    bar = Region(parent)
+    return bar
+end
+local driver = Region()
+local function Plate(token)
+    local plate = Region(UIParent)
+    function plate:IsForbidden() return self.forbidden == true end
+    function plate:GetFrameLevel() return 7 end
+    function plate:GetFrameStrata() return "LOW" end
+    function plate:GetUnit() return token end
+    return plate
+end
+
+local first, second = Plate("nameplate1"), Plate("nameplate2")
+local selected, currentPlate = true, first
+local combat, hostile, dead, player = false, true, false, false
+local value, status, tanking = 40, 0, false
+local detailCalls, plateCalls = 0, 0
+local api = {
+    issecretvalue=IsSecret,
+    UnitExists=function(unit) return unit == "target" and selected end,
+    UnitCanAttack=function(_, unit) return unit == "target" and hostile end,
+    UnitIsPlayer=function() return player end,
+    UnitIsDeadOrGhost=function() return dead end,
+    UnitAffectingCombat=function() return combat end,
+    GetNamePlateForUnit=function(unit, includeForbidden)
+        assert(unit == "target" and includeForbidden == false)
+        plateCalls = plateCalls + 1
+        return currentPlate
+    end,
+    UnitDetailedThreatSituation=function(unit, enemy)
+        assert(unit == "player" and enemy == "target")
+        detailCalls = detailCalls + 1
+        return tanking, status, value, secret, secret
+    end,
+    UnitThreatSituation=function() return status end
+}
+
+local settings = addon.NormalizeSettings(nil)
+assert(settings.targetThreatBar == true)
+assert(not addon.NormalizeSettings({targetThreatBar=false}).targetThreatBar)
+local controller = addon.CreateTargetBar(api, settings, driver)
+local border, background, fill, label = table.unpack(bar.children)
+local function Tick(delta)
+    local update = driver.scripts.OnUpdate
+    if update then update(driver, delta or 0.25) end
+end
+
+controller:Sync(true)
+assert(not bar.shown and not driver.scripts.OnUpdate and detailCalls == 0 and plateCalls == 0)
+combat = true
+controller:Sync(true)
+assert(bar:IsVisible() and bar.parent == first and not bar.mouse)
+assert(bar.point[1] == "BOTTOM" and bar.point[2] == first and bar.point[3] == "TOP")
+assert(label.text == "40%" and math.abs(fill.width - (116-2)*0.4) < 0.001)
+assert(fill.color[2] > fill.color[1], "normal green")
+assert(bar.level == 12 and first.level == nil, "only addon frame level changed")
+value = 82
+Tick(0.1)
+assert(label.text == "40%", "throttled")
+Tick(0.15)
+assert(label.text == "82%" and fill.color[1] > fill.color[2], "warning threshold")
+value = 96
+Tick()
+assert(label.text == "96%" and fill.color[1] > fill.color[2], "danger threshold")
+settings.warningAt, settings.dangerAt = 50, 70
+value = 62
+Tick()
+assert(label.text == "62%" and fill.color[1] > fill.color[2], "shared configurable thresholds")
+-- No numeric reconstruction when raw or percentage is secret.
+value, status, tanking = secret, 1, secret
+Tick()
+assert(label.text == "HIGH" and not fill.shown)
+status = secret
+Tick()
+assert(label.text == "NO DATA" and not fill.shown)
+status, tanking = 3, true
+Tick()
+assert(label.text == "AGGRO" and fill.width == 114 and fill.shown)
+
+-- Switching uses actual selected plate immediately; no stale old labels.
+currentPlate, tanking, status, value = second, false, 0, 20
+controller:Sync(true)
+assert(bar.parent == second and label.text == "20%")
+controller:NameplateChanged("NAME_PLATE_UNIT_REMOVED", "nameplate1")
+assert(bar:IsVisible(), "unrelated plate removal ignored")
+controller:NameplateChanged("NAME_PLATE_UNIT_REMOVED", "nameplate2")
+assert(not bar.shown and bar.parent == UIParent, "selected slot detached immediately")
+currentPlate = nil
+local before = detailCalls
+Tick()
+assert(not bar.shown and before == detailCalls, "no threat query without visible plate")
+currentPlate = second
+controller:NameplateChanged("NAME_PLATE_UNIT_ADDED", "nameplate2")
+Tick()
+assert(bar:IsVisible() and bar.parent == second)
+
+-- Forbidden, hidden, and unsupported attachments fail closed.
+second.forbidden = true
+before = detailCalls
+Tick()
+assert(not bar.shown and before == detailCalls)
+second.forbidden = false
+second:Hide()
+Tick()
+assert(not bar.shown and before == detailCalls)
+second:Show()
+second.reject = true
+Tick()
+assert(not bar.shown and before == detailCalls)
+second.reject = false
+controller:Sync(true)
+assert(bar:IsVisible())
+
+selected = false
+controller:Sync(true)
+assert(not bar.shown and not driver.scripts.OnUpdate)
+selected, hostile = true, false
+controller:Sync(true)
+assert(not bar.shown and not driver.scripts.OnUpdate)
+hostile, player = true, true
+controller:Sync(true)
+assert(not bar.shown and not driver.scripts.OnUpdate)
+player, dead = false, true
+controller:Sync(true)
+assert(not bar.shown and not driver.scripts.OnUpdate)
+dead = false
+controller:Sync(true)
+assert(bar:IsVisible())
+settings.targetThreatBar = false
+controller:Sync(true)
+assert(not bar.shown and not driver.scripts.OnUpdate)
+settings.targetThreatBar = true
+combat = false
+controller:Sync(true)
+assert(not bar.shown and not driver.scripts.OnUpdate)
+assert(addon.TargetBarPresentation({status=0}, settings) == "LOW")
+print("PASS: target-only nameplate attachment, scaled threat, warning colors, secret state fallback, lifecycle, no forbidden/hidden plate queries, no polling when disabled/out of combat")

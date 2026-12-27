@@ -51,7 +51,8 @@ function addon.GetNativeMeter(index)
     if not container or not header or not dropdown or not typeName then return nil end
     if type(native.SetDamageMeterType) ~= "function" or type(hooksecurefunc) ~= "function"
         or type(native.HookScript) ~= "function" or not Readable(Call(container, "GetFrameLevel"), "number")
-        or not Readable(Call(dropdown, "GetFrameLevel"), "number") then return nil end
+        or not Readable(Call(typeName, "GetText"), "string")
+        or type(typeName.SetText) ~= "function" then return nil end
     for _, method in ipairs({"SetIsEditing", "SetMinimized", "SetNonInteractive",
         "IsEditing", "IsMinimized", "IsNonInteractive", "GetFrameStrata"}) do
         if type(native[method]) ~= "function" then return nil end

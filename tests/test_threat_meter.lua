@@ -256,6 +256,7 @@ local function MakeRegion(kind, parent)
         GetFrameLevel = function() return 5 end,
         SetAllPoints = function(self, relative) self.allPoints = relative end,
         HookScript = function(self, event, callback) self.scripts[event] = callback end,
+        GetText = function(self) return self.text end,
         SetText = function(self, text)
             if rejectNativePresentation and IsSecret(text) then error("native text rejected") end
             self.text = text
@@ -333,6 +334,7 @@ local function NativeMeter(index)
     native.dropdown = MakeRegion("Dropdown", native)
     native.typeName = MakeRegion("FontString", native.dropdown)
     native.typeName:SetText("Healing Done")
+    native.typeName.font, native.typeName.color = "GameFontNormalMed1", {1, 0.82, 0}
     native.GetName = function(self) return self.name end
     native.GetMinimizeContainer = function(self) return self.container end
     native.GetHeader = function(self) return self.header end
@@ -376,7 +378,11 @@ local function MenuNode()
     return node
 end
 for key, value in pairs(api) do _G[key] = value end
-C_NamePlate = {GetNamePlates = api.GetNamePlates}
+local targetPlate
+C_NamePlate = {GetNamePlates = api.GetNamePlates, GetNamePlateForUnit = function(unit, forbidden)
+    assert(unit == "target" and forbidden == false)
+    return targetPlate
+end}
 local combat = false
 UnitAffectingCombat = function() return combat end
 InCombatLockdown = function() return combat end
@@ -407,6 +413,7 @@ Settings = {
     NotifyUpdate = function(id) notifications[id] = true end,
     OpenToCategory = function(id) live.opened = id end,
 }
+assert(loadfile("ThreatMeter/TargetBar.lua"))("ThreatMeter", addon)
 assert(loadfile("ThreatMeter/UI.lua"))("ThreatMeter", addon)
 assert(loadfile("ThreatMeter/Options.lua"))("ThreatMeter", addon)
 assert(loadfile("ThreatMeter/Main.lua"))("ThreatMeter", addon)
@@ -418,6 +425,10 @@ end
 Fire("ADDON_LOADED", "ThreatMeter")
 assert(live.category and SLASH_CWTHREATMETER1 == "/threatmeter")
 assert(controls.CWThreatMeter_ShowPets == "checkbox")
+assert(controls.CWThreatMeter_TargetThreatBar == "checkbox" and getters.CWThreatMeter_TargetThreatBar())
+setters.CWThreatMeter_TargetThreatBar(false)
+assert(not getters.CWThreatMeter_TargetThreatBar())
+setters.CWThreatMeter_TargetThreatBar(true)
 assert(controls.CWThreatMeter_SourceMode[addon.Source.Focus] == "Focus")
 assert(controls.CWThreatMeter_OverviewRole[addon.OverviewRole.Tank] == "Tank control")
 assert(controls.CWThreatMeter_WarningAt.step == 5 and controls.CWThreatMeter_DangerAt.maximum == 100)
@@ -450,17 +461,18 @@ assert(not unknownRoot.children.Threat, "unknown native owner is not offered a f
 Fire("PLAYER_ENTERING_WORLD")
 local window = frames[2]
 assert(not window:IsShown(), "never opens on login")
-local heading = frames[3]
-assert(not heading:IsShown())
+assert(native.typeName.text == "Healing Done", "native label unchanged on login")
+local stockFont, stockColor = native.typeName.font, native.typeName.color
 native.shown = false
 local frameCount = #frames
 SlashCmdList.CWTHREATMETER("show")
 assert(not window:IsShown() and #frames == frameCount, "unavailable native window never opens a fallback")
 native.shown = true
 submenu.children["Single target"].callback()
-assert(window:IsShown() and heading:IsShown(), "selected existing window displays threat")
-assert(window.parent == native.container and heading.parent == native.dropdown and heading.allPoints == native.typeName)
-assert(native.nativeType == "Healing" and native.typeName.text == "Healing Done", "native category and label are not modified")
+assert(window:IsShown() and native.typeName.text == "Threat", "native fontstring displays Threat")
+assert(window.parent == native.container)
+assert(native.nativeType == "Healing" and native.typeName.font == stockFont and native.typeName.color == stockColor,
+    "only actual native title text changes; font/color/category intact")
 threats.player = {false, 0, 40, 45, 400}
 threats.raid2 = {true, 3, 100, 100, 1000}
 Fire("PLAYER_TARGET_CHANGED")
@@ -499,7 +511,8 @@ assert(CWThreatMeterSettings.warningAt == 60 and CWThreatMeterSettings.dangerAt 
 -- Native category selection restores the original meter, even for
 -- the same category, and no threat queries are made until reselected.
 native:SetDamageMeterType("Damage")
-assert(not window:IsShown() and not heading:IsShown() and native.nativeType == "Damage")
+assert(not window:IsShown() and native.typeName.text == "Damage" and native.nativeType == "Damage",
+    "never restore the previous title over a new native category")
 local inactiveQueries = threatQueries
 window.scripts.OnUpdate(window, 0.6)
 assert(inactiveQueries == threatQueries)
@@ -507,13 +520,13 @@ submenu.children["Single target"].callback()
 native:SetMinimized(true)
 local minimizedQueries = threatQueries
 window.scripts.OnUpdate(window, 0.6)
-assert(not window:IsVisible() and heading:IsShown() and threatQueries == minimizedQueries)
+assert(not window:IsVisible() and native.typeName.text == "Threat" and threatQueries == minimizedQueries)
 native:SetMinimized(false)
 assert(window:IsVisible())
 native:SetIsEditing(true)
-assert(not window:IsShown() and not heading:IsShown(), "native Edit Mode unmasked")
+assert(not window:IsShown() and native.typeName.text == "Damage", "native Edit Mode restored title")
 native:SetIsEditing(false)
-assert(window:IsShown() and heading:IsShown())
+assert(window:IsShown() and native.typeName.text == "Threat")
 native:SetNonInteractive(true)
 assert(not window.mouseEnabled)
 native:SetNonInteractive(false)
@@ -525,14 +538,14 @@ local secondary = DamageMeterSessionWindow2
 local secondRoot = MenuNode()
 menuCallback(secondary.dropdown, secondRoot)
 secondRoot.children.Threat.children["Single target"].callback()
-assert(window.parent == secondary.container and heading.parent == secondary.dropdown
-    and native.nativeType == "Damage" and secondary.nativeType == "Healing")
+assert(window.parent == secondary.container and native.typeName.text == "Damage"
+    and secondary.typeName.text == "Threat" and native.nativeType == "Damage" and secondary.nativeType == "Healing")
 local repeatHooks = hookCount
 secondRoot.children.Threat.children["Single target"].callback()
 assert(hookCount == repeatHooks, "one post-hook set per native window")
 secondary.shown = false
 secondary.scripts.OnHide(secondary)
-assert(not window:IsShown() and not heading:IsShown(), "deleted window restores native view; no float")
+assert(not window:IsShown() and secondary.typeName.text == "Healing Done", "deleted window restores native view; no float")
 submenu.children["Single target"].callback()
 assert(window.parent == native.container)
 local slider
@@ -588,7 +601,8 @@ plateTokens = {"nameplate1","nameplate2"}
 multiThreats.nameplate1 = {player={true,3,100,100,1000}}
 multiThreats.nameplate2 = {player={false,1,90,100,900}}
 submenu.children["Multiple targets"].callback()
-assert(CWThreatMeterSettings.viewMode == addon.View.Multi and window.parent == native.container)
+assert(CWThreatMeterSettings.viewMode == addon.View.Multi and window.parent == native.container
+    and native.typeName.text == "Threat Overview")
 assert(window.height == 200, "overview uses existing native bounds")
 local function VisibleRegion(predicate)
     for _, region in ipairs(regions) do
@@ -653,4 +667,24 @@ assert(hidden == threatQueries, "hidden multi view performs no threat collection
 command("show")
 command("single")
 assert(CWThreatMeterSettings.viewMode == addon.View.Single and not FirstClickableEnemy())
+-- A new nameplate feature never opens an independent meter, and can
+-- operate while the native threat view is closed.
+command("hide")
+assert(not window:IsShown() and native.typeName.text == "Damage")
+targetPlate = MakeRegion("Nameplate", UIParent)
+targetPlate.IsForbidden = function() return false end
+targetPlate.GetUnit = function() return "nameplate2" end
+combat = true
+Fire("PLAYER_REGEN_DISABLED")
+assert(eventFrame.scripts.OnUpdate, "target bar ticker independent of meter")
+local bar
+for _, item in ipairs(frames) do
+    if item.parent == targetPlate then bar = item end
+end
+assert(bar and bar:IsVisible() and not window:IsShown() and bar.mouseEnabled == false,
+    "target bar is attached and noninteractive while native threat view is inactive")
+command("bar")
+assert(not getters.CWThreatMeter_TargetThreatBar() and not bar:IsShown() and not eventFrame.scripts.OnUpdate)
+combat = false
+Fire("PLAYER_REGEN_ENABLED")
 print("PASS: 40-player raid, combat awareness, native in-place menu, category, minimize, edit and secondary window, multi-target clicks, disappearing/reused identities, visibility and restricted values")

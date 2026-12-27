@@ -105,7 +105,7 @@ local function ValidStatus(api, value)
     return IsNumber(api, value) and value <= 3 and value % 1 == 0
 end
 
-local function ReadState(api, unit, enemy)
+function addon.ReadThreatState(api, unit, enemy)
     local state = {partial = true}
     if type(api.UnitDetailedThreatSituation) == "function" then
         local ok, tanking, status, scaled, rawPercentage, rawThreat =
@@ -141,7 +141,7 @@ local function ConfirmHolder(api, enemy, mine)
     if SafeCall(api, "UnitExists", target) == true
         and SafeCall(api, "UnitIsFriend", "player", target) == true then
         if SafeCall(api, "UnitIsUnit", target, "player") == true then return nil end
-        local state = ReadState(api, target, enemy)
+        local state = addon.ReadThreatState(api, target, enemy)
         if state.isTanking == true then
             local name = SafeCall(api, "UnitName", target)
             if type(name) == "string" and name ~= "" then return name end
@@ -184,7 +184,7 @@ function addon.BuildOverview(api, settings, units, candidates, ambiguous, limite
     local rows, partialCount = {}, 0
     for _, candidate in ipairs(candidates) do
         local queryToken = candidate.queryToken or candidate.token
-        local mine = ReadState(api, "player", queryToken)
+        local mine = addon.ReadThreatState(api, "player", queryToken)
         local holder = ConfirmHolder(api, queryToken, mine)
         -- Do not list every idle creature in view. Include known targets,
         -- readable threat, confirmed holders, or readable combat state.
