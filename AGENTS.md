@@ -1,0 +1,18 @@
+# AGENTS.md — Threat Meter
+
+## Mission
+Build a lightweight, standalone threat meter for WoW Forever. Present client-provided threat data clearly alongside, not in place of, the native damage/healing meters.
+
+## Before editing
+Read ADDON_SPEC.md, PRODUCTIONPLAN.md, current implementation and tests. Inspect git status and branch. Preserve unrelated work. The owner is the product/design authority; ask before materially expanding scope.
+
+## Development principles
+- Target actual WoW Forever 1.60.1, interface 16001, first. Confirm behavior in the live client before marking a release stable.
+- Use only supported WoW APIs. Treat secret/restricted values as unavailable and never infer or bypass them. No combat-log reconstruction or automation.
+- Standalone Lua, native frames and per-character SavedVariables. No external dependencies. No changes to the built-in meters or other addons.
+- Keep core data logic testable without WoW globals. Use descriptive function names, explicit branches, comments and small focused commits.
+- Minimize work when hidden. Preserve user preferences; disclose any settings migration.
+- Never promise complete threat coverage beyond accessible unit tokens.
+
+## Workflow
+Bootstrap the first development baseline on main; later runtime changes go on feature branches and reviewable PRs. Do not merge or publish releases without approval. Run mocked tests and packaging validation; distinguish those from in-game tests. Update PRODUCTIONPLAN.md with observations and blockers.
