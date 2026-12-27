@@ -240,8 +240,14 @@ function addon.CreateWindow(saved, onClose)
         percentHeader:ClearAllPoints()
         percentHeader:SetPoint("TOPRIGHT", -GAP - (overflow and SCROLL_WIDTH or 0), -67)
 
-        enemy:SetText(snapshot.enemyName or "No enemy selected")
-        holder:SetText(snapshot.aggroHolder and ("Aggro: " .. snapshot.aggroHolder) or "Aggro: unknown")
+        title:SetText(snapshot.sourceName and ("Threat Meter · " .. snapshot.sourceName) or "Threat Meter")
+        local source = snapshot.sourceLabel or "Target"
+        enemy:SetText(source .. ": " .. (snapshot.enemyName or "No enemy"))
+        if snapshot.multipleHolders then
+            holder:SetText("Aggro: multiple reported")
+        else
+            holder:SetText(snapshot.aggroHolder and ("Aggro: " .. snapshot.aggroHolder) or "Aggro: unknown")
+        end
         if hasRows then
             nameHeader:Show()
             percentHeader:Show()
@@ -266,13 +272,18 @@ function addon.CreateWindow(saved, onClose)
                 view.member:SetText(tostring(row.rank) .. ". " .. row.name)
                 view.member:SetTextColor(0.94, 0.95, 0.96)
                 if row.isPlayer then view.member:SetTextColor(0.52, 0.94, 0.92) end
-                view.percent:SetText(addon.FormatPullPercent(row))
+                local level = addon.WarningLevel(row, saved)
+                local text = addon.FormatPullPercent(row)
+                if level == "danger" then text = text .. " !!" end
+                if level == "warning" then text = text .. " !" end
+                view.percent:SetText(text)
                 view.percent:SetTextColor(0.94, 0.95, 0.96)
-                if row.isTanking == true then
+                if level == "aggro" then
                     view.percent:SetTextColor(0.45, 1, 0.68)
-                elseif row.pullPercent and row.pullPercent >= 95 then
+                    if not row.isPlayer then view.member:SetTextColor(0.45, 1, 0.68) end
+                elseif level == "danger" then
                     view.percent:SetTextColor(1, 0.35, 0.30)
-                elseif row.pullPercent and row.pullPercent >= 80 then
+                elseif level == "warning" then
                     view.percent:SetTextColor(1, 0.76, 0.33)
                 end
                 SetColor(view.fill, ClassColor(row))

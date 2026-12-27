@@ -1,8 +1,15 @@
 -- Register native AddOns settings for the companion window.
 local addonName, addon = ...
 local category
-local enabledID = "CWThreatMeter_Enabled"
-local combatID = "CWThreatMeter_CombatOnly"
+local settingIDs = {
+    enabled = "CWThreatMeter_Enabled",
+    combatOnly = "CWThreatMeter_CombatOnly",
+    showPets = "CWThreatMeter_ShowPets",
+    sourceMode = "CWThreatMeter_SourceMode",
+    warningAt = "CWThreatMeter_WarningAt",
+    dangerAt = "CWThreatMeter_DangerAt"
+}
+local registeredIDs = {}
 
 function addon.RegisterSettings(api, saved, onChanged)
     if type(api) ~= "table" or type(api.RegisterVerticalLayoutCategory) ~= "function"
@@ -11,17 +18,67 @@ function addon.RegisterSettings(api, saved, onChanged)
         return false
     end
     local newCategory = api.RegisterVerticalLayoutCategory("Threat Meter")
-    local function AddCheckbox(id, key, label, defaultValue, tooltip)
-        local setting = api.RegisterProxySetting(newCategory, id, api.VarType.Boolean,
+    registeredIDs = {}
+
+    local function Proxy(key, valueType, label, defaultValue, setter)
+        local id = settingIDs[key]
+        local setting = api.RegisterProxySetting(newCategory, id, valueType,
             label, defaultValue, function() return saved[key] end,
             function(value)
-                saved[key] = value == true
+                setter(value)
                 onChanged()
             end)
+        registeredIDs[#registeredIDs + 1] = id
+        return setting
+    end
+
+    local function AddCheckbox(key, label, defaultValue, tooltip)
+        local setting = Proxy(key, api.VarType.Boolean, label, defaultValue, function(value)
+            saved[key] = value == true
+        end)
         api.CreateCheckbox(newCategory, setting, tooltip)
     end
-    AddCheckbox(enabledID, "enabled", "Show threat meter", true, "Show or hide the Threat Meter window.")
-    AddCheckbox(combatID, "combatOnly", "Only show during combat", false, "Hide the window outside combat.")
+    AddCheckbox("enabled", "Show threat meter", true, "Show or hide the Threat Meter window.")
+    AddCheckbox("combatOnly", "Only show during combat", false, "Hide the window outside combat.")
+    AddCheckbox("showPets", "Show pets", true, "Include pets in the ranking. A confirmed pet aggro holder can still appear in the header.")
+
+    -- The modern Forever settings API supports dropdowns and sliders. If
+    -- an optional widget is missing, the slash commands remain available.
+    if api.VarType.Number and type(api.CreateDropdown) == "function"
+        and type(api.CreateControlTextContainer) == "function" then
+        local source = Proxy("sourceMode", api.VarType.Number, "Track enemy using", addon.Source.Target,
+            function(value)
+                if type(value) == "number" and addon.SourceNames[value] then saved.sourceMode = value end
+            end)
+        api.CreateDropdown(newCategory, source, function()
+            local choices = api.CreateControlTextContainer()
+            choices:Add(addon.Source.Target, "Selected target", "Your hostile target or the enemy of a friendly selected unit.")
+            choices:Add(addon.Source.Focus, "Focus", "Your hostile focus or a friendly focus unit's enemy.")
+            choices:Add(addon.Source.Tank, "Assigned tank", "A readable assigned tank's enemy; focus an assigned tank if multiple tanks are present.")
+            return choices:GetData()
+        end, "Choose which enemy the meter monitors. Does not change your actual target or focus.")
+    end
+
+    if api.VarType.Number and type(api.CreateSliderOptions) == "function" and type(api.CreateSlider) == "function" then
+        local function AddThreshold(key, label, defaultValue, minimum, maximum, tooltip)
+            local setting = Proxy(key, api.VarType.Number, label, defaultValue, function(value)
+                local adjusted = addon.SetThreshold(saved, key, value)
+                if adjusted and type(api.NotifyUpdate) == "function" then
+                    api.NotifyUpdate(settingIDs[adjusted])
+                end
+            end)
+            local options = api.CreateSliderOptions(minimum, maximum, 5)
+            if options.SetLabelFormatter and MinimalSliderWithSteppersMixin and MinimalSliderWithSteppersMixin.Label then
+                options:SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right)
+            end
+            api.CreateSlider(newCategory, setting, options, tooltip)
+        end
+        AddThreshold("warningAt", "Warning threshold (%)", addon.DefaultWarning, 5, 95,
+            "Orange warning at this percentage of the aggro pull threshold. If crossed, danger is moved up.")
+        AddThreshold("dangerAt", "Danger threshold (%)", addon.DefaultDanger, 10, 100,
+            "Red danger at this percentage of the aggro pull threshold. If crossed, warning is moved down.")
+    end
+
     api.RegisterAddOnCategory(newCategory)
     category = newCategory
     return true
@@ -29,8 +86,7 @@ end
 
 function addon.RefreshSettings(api)
     if category and api and type(api.NotifyUpdate) == "function" then
-        api.NotifyUpdate(enabledID)
-        api.NotifyUpdate(combatID)
+        for _, id in ipairs(registeredIDs) do api.NotifyUpdate(id) end
     end
 end
 
