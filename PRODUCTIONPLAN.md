@@ -1,6 +1,6 @@
 # Threat Meter — Production Plan
 
-Version: 0.3.2-dev
+Version: 0.3.3-dev
 
 ## M0 — first playable
 - [x] Research Forever native threat API, including restricted values.
@@ -80,6 +80,14 @@ Version: 0.3.2-dev
 - [x] Mock tests cover simultaneous displays, hidden/missing nameplate fallback, independent toggles, settings, zero hidden queries, target change/clear, menu API never invoked, selector cycling, native category restoration and owner-driven second-window creation.
 - [ ] Fully restart client and repeat opening native dropdown before, during and after combat with Threat active and inactive. Confirm Swatter no longer reports secret-coordinate errors. If it persists, capture a fresh stack (exact initial taint path is unproven).
 - [ ] Confirm the compact bar and target-frame text align at actual UI scales/mirrored layouts, nameplate-off and party/raid combat; check primary target label does not overlap native markers/indicators. Verify new selector location and native category action/return in second window. Live testing required before stable release.
+
+## M4.5 — v0.3.3-dev compact live-feedback layout
+- [x] Owner screenshots confirm selector and primary target text visible. Put readable enemy into actual native single title, rename multi Threat Multi, preserve conditional stock-title restoration and opaque name fallback.
+- [x] Replace link with two framed, active-state Threat/Multi controls; retain combat guard and no native menu registration.
+- [x] 15-unit-high, single-line rows in both views; remove recurring text and keep essential aggro/marker/exception context. Expand addon-only body for up to ten readable players/enemies, then scroll; preserve stock footprint and rank/pins, respect readable lower screen edge.
+- [x] Replace target-frame text with slim bar anchored to verified target name strip; preserve preferences and shared native query, display readable percent or state/dash.
+- [x] Mock tests cover readable/opaque title switching and restoration, selectors, 10/11+ row behavior in both modes, screen-edge fallback, secret geometry, compact row height, scroll and shrink, target bar exact anchor/percentage and missing numeric state.
+- [ ] Live verification: title alignment, full names/width, mode button discoverability, ten-row growth beyond native body, no clipping/overlap with another native meter, scrollbar only when needed, portrait bar alignment on both mirrored layouts and nameplates off, menu regression.
 
 ## M5 — release readiness
 No more planned feature integrations. Verify and polish the live client, choose license and obtain owner approval before merging/publishing a stable release.

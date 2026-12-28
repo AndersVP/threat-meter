@@ -76,11 +76,45 @@ end
 -- Forever's native menu renderer has been observed comparing secret region
 -- geometry after our Menu.ModifyMenu callback taints its execution. Do not
 -- register that callback, patch its layout, or try to read its coordinates.
--- The small addon-owned action button never enters Blizzard_Menu.
-function addon.CreateMeterSelectors(onAction, getActionLabel, observe)
+-- Our two small mode controls never enter Blizzard_Menu.
+function addon.CreateMeterSelectors(onAction, getActiveView, observe)
     local selectors = {}
     local controller = {}
     local observedOwner
+
+    local function CreateModeButton(record, view, text, x)
+        local button = CreateFrame("Button", nil, record.native)
+        button:SetSize(62, 18)
+        button:EnableMouse(true)
+        button:Hide()
+        local border = button:CreateTexture(nil, "BACKGROUND")
+        border:SetAllPoints()
+        border:SetColorTexture(0.60, 0.46, 0.25, 1)
+        local background = button:CreateTexture(nil, "BORDER")
+        background:SetPoint("TOPLEFT", 1, -1)
+        background:SetPoint("BOTTOMRIGHT", -1, 1)
+        local accent = button:CreateTexture(nil, "ARTWORK")
+        accent:SetPoint("TOPLEFT", 2, -2)
+        accent:SetPoint("TOPRIGHT", -2, -2)
+        accent:SetHeight(1)
+        accent:SetColorTexture(0.78, 0.62, 0.33, 0.8)
+        local label = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        label:SetAllPoints()
+        label:SetText(text)
+        local highlight = button:CreateTexture(nil, "HIGHLIGHT")
+        highlight:SetAllPoints()
+        highlight:SetColorTexture(0.72, 0.57, 0.26, 0.25)
+        local ok = pcall(function()
+            button:SetPoint("BOTTOMLEFT", record.header, "TOPLEFT", x, 1)
+            local strata = Call(record.native, "GetFrameStrata")
+            if Readable(strata, "string") then button:SetFrameStrata(strata) end
+            local level = Call(record.native, "GetFrameLevel")
+            if Readable(level, "number") then button:SetFrameLevel(level + 4) end
+        end)
+        if not ok then return nil end
+        button:SetScript("OnClick", function() onAction(record.index, view) end)
+        return {button=button, label=label, background=background, border=border, view=view}
+    end
 
     function controller:Refresh(index)
         local first, last = index or 1, index or 10
@@ -89,42 +123,29 @@ function addon.CreateMeterSelectors(onAction, getActionLabel, observe)
             if not item and not (InCombatLockdown and InCombatLockdown()) then
                 local record = addon.GetNativeMeter(slot, true)
                 if record and observe(record) then
-                    local button = CreateFrame("Button", nil, record.native)
-                    button:SetSize(74, 15)
-                    button:EnableMouse(true)
-                    button:Hide()
-                    local label = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-                    label:SetAllPoints()
-                    label:SetTextColor(0.90, 0.78, 0.48)
-                    local highlight = button:CreateTexture(nil, "HIGHLIGHT")
-                    highlight:SetAllPoints()
-                    highlight:SetColorTexture(0.46, 0.35, 0.16, 0.35)
-                    local line = button:CreateTexture(nil, "ARTWORK")
-                    line:SetPoint("BOTTOMLEFT", 5, 0)
-                    line:SetPoint("BOTTOMRIGHT", -5, 0)
-                    line:SetHeight(1)
-                    line:SetColorTexture(0.57, 0.44, 0.25, 0.75)
-                    local ok = pcall(function()
-                        button:SetPoint("BOTTOMRIGHT", record.header, "TOPRIGHT", -2, 1)
-                        local strata = Call(record.native, "GetFrameStrata")
-                        if Readable(strata, "string") then button:SetFrameStrata(strata) end
-                        local level = Call(record.native, "GetFrameLevel")
-                        if Readable(level, "number") then button:SetFrameLevel(level + 4) end
-                    end)
-                    if ok then
-                        local chosenIndex = slot
-                        button:SetScript("OnClick", function() onAction(chosenIndex) end)
-                        item = {button=button, label=label, record=record}
+                    local single = CreateModeButton(record, addon.View.Single, "Threat", 1)
+                    local multi = CreateModeButton(record, addon.View.Multi, "Multi", 65)
+                    if single and multi then
+                        item = {record=record, buttons={single, multi}}
                         selectors[slot] = item
                     end
                 end
             end
             if item then
-                item.label:SetText(getActionLabel(slot))
-                if addon.NativeMeterVisible(item.record) and addon.NativeMeterInteractive(item.record) then
-                    item.button:Show()
-                else
-                    item.button:Hide()
+                local active = getActiveView(slot)
+                local visible = addon.NativeMeterVisible(item.record) and addon.NativeMeterInteractive(item.record)
+                for _, mode in ipairs(item.buttons) do
+                    local selected = active == mode.view
+                    if selected then
+                        mode.background:SetColorTexture(0.35, 0.25, 0.11, 0.98)
+                        mode.border:SetColorTexture(0.88, 0.70, 0.35, 1)
+                        mode.label:SetTextColor(1, 0.89, 0.58)
+                    else
+                        mode.background:SetColorTexture(0.09, 0.075, 0.045, 0.96)
+                        mode.border:SetColorTexture(0.55, 0.42, 0.24, 1)
+                        mode.label:SetTextColor(0.87, 0.77, 0.50)
+                    end
+                    if visible then mode.button:Show() else mode.button:Hide() end
                 end
             end
         end
