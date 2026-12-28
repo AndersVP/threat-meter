@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.3-dev
+- Single native title includes the readable enemy; multi is now Threat Multi. Remove repeated headings, aggro summaries and ordinary counts; retain critical context, markers and warning states.
+- Prominent framed Threat and Multi controls above the left of each native header. Direct mode choice and click-active-to-return outside combat; no native dropdown injection.
+- Thin 15-unit single-line rows. Addon body automatically grows to ten rows in Single/Multi, then scrolls. Shrinks to native body footprint; native window geometry is untouched. Earlier scrolling if the readable screen edge limits space.
+- Replace target-frame text with a thin bronze-edged percentage bar directly above the target name strip, with a safe fallback anchor; show actual readable percent or state/dash. Both target preferences retained.
+- Automated mock suites pass; live visual alignment, native menu safety and dynamic expansion require validation.
+
 ## 0.3.2-dev
 - Shrink and bring the personal nameplate bar closer to the selected enemy, with muted fills and a subtle fixed bronze edge.
 - Add lightweight threat text above the primary target unit frame so it remains visible without nameplates. Shared query, independently togglable, enabled by default.

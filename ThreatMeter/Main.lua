@@ -117,7 +117,7 @@ local function OpenNativeMeter(index, view)
     end
     local record = addon.GetNativeMeter(index)
     if not record or not addon.ObserveNativeMeter(record, LeaveNativeMeter, NativeLayoutChanged) then
-        PrintMessage("Native meter unavailable. Enable the built-in meter, then click the Threat selector above it.")
+        PrintMessage("Native meter unavailable. Enable the built-in meter, then click Threat or Multi above it.")
         return false
     end
     LeaveNativeMeter()
@@ -182,24 +182,22 @@ local function SetEnabled(enabled)
     pcall(addon.RefreshSettings, Settings)
 end
 
-local function SelectorAction(index)
+local function SelectorAction(index, view)
     if InCombatLockdown and InCombatLockdown() then
         PrintMessage("Switch Threat views after combat.")
         return
     end
     if not activeMeter or activeMeter.index ~= index then
-        OpenNativeMeter(index, addon.View.Single)
-    elseif settings.viewMode == addon.View.Single then
-        SetView(addon.View.Multi)
+        OpenNativeMeter(index, view)
+    elseif settings.viewMode ~= view then
+        SetView(view)
     else
         LeaveNativeMeter()
     end
 end
 
-local function SelectorLabel(index)
-    if not activeMeter or activeMeter.index ~= index then return "Threat" end
-    if settings.viewMode == addon.View.Single then return "Overview" end
-    return "Return"
+local function SelectorView(index)
+    if activeMeter and activeMeter.index == index then return settings.viewMode end
 end
 
 local function HandleCommand(message)
@@ -226,7 +224,7 @@ local function HandleCommand(message)
         settings.targetFrameThreat = not settings.targetFrameThreat
         if targetBar then targetBar:Sync(true) end
         pcall(addon.RefreshSettings, Settings)
-        PrintMessage("Target frame threat text: " .. (settings.targetFrameThreat and "on" or "off") .. ".")
+        PrintMessage("Target frame threat bar: " .. (settings.targetFrameThreat and "on" or "off") .. ".")
     elseif command == "bar" then
         settings.targetThreatBar = not settings.targetThreatBar
         if targetBar then targetBar:Sync(true) end
@@ -305,7 +303,7 @@ frame:SetScript("OnEvent", function(self, event, loadedAddonName)
         if not success or not registered then
             PrintMessage("Settings page unavailable. Use /threatmeter show or hide.")
         end
-        selectors = addon.CreateMeterSelectors(SelectorAction, SelectorLabel, function(record)
+        selectors = addon.CreateMeterSelectors(SelectorAction, SelectorView, function(record)
             return addon.ObserveNativeMeter(record, LeaveNativeMeter, NativeLayoutChanged)
         end)
         RefreshSelectors()

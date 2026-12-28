@@ -1,7 +1,32 @@
 -- Addon-owned, clipped content in a selected native session window.
 local addonName, addon = ...
-local ROW_HEIGHT, OVERVIEW_ROW_HEIGHT = 25, 35
-local GAP, SCROLL_WIDTH = 7, 16
+local ROW_HEIGHT, MAX_VISIBLE = 17, 10
+local GAP, SCROLL_WIDTH = 5, 12
+local geometryAPI = {issecretvalue=issecretvalue}
+
+local function ReadNumber(region, method)
+    if not region or type(region[method]) ~= "function" then return nil end
+    local ok, value = pcall(region[method], region)
+    if ok and addon.IsNumber(geometryAPI, value) then return value end
+end
+
+-- Keep the stock body's footprint covered, but grow only our own body
+-- below the header. If the screen edge is readable, stop at it.
+function addon.ThreatBodyLayout(nativeHeight, count, context, partial, screenSpace)
+    local startY = GAP + (context and 15 or 0)
+    local desiredRows = math.min(MAX_VISIBLE, count)
+    local footer = partial or count > MAX_VISIBLE
+    local desired = startY + math.max(1, desiredRows) * ROW_HEIGHT + (footer and 15 or GAP)
+    local space = screenSpace and math.max(nativeHeight, screenSpace) or math.huge
+    if screenSpace and desired > space and count > 0 then
+        footer = true
+        desired = startY + desiredRows * ROW_HEIGHT + 15
+    end
+    local height = math.max(nativeHeight, math.min(desired, space))
+    local capacity = math.min(MAX_VISIBLE, math.max(0,
+        math.floor((height - startY - (footer and 15 or GAP)) / ROW_HEIGHT)))
+    return height, capacity, startY, footer
+end
 
 local function SetColor(texture, color)
     texture:SetColorTexture(color[1], color[2], color[3], color[4] or 1)
@@ -92,18 +117,9 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
     enemyMarker:SetSize(14, 14)
     enemyMarker:SetPoint("TOPLEFT", GAP, -4)
     enemyMarker:Hide()
-    local holder = MakeLabel(frame, "GameFontHighlightSmall", saved.width - 24)
-    holder:SetPoint("TOPLEFT", GAP, -20)
-    holder:SetTextColor(0.78, 0.66, 0.43)
-    local nameHeader = MakeLabel(frame, "GameFontNormalSmall", saved.width - 100)
-    nameHeader:SetPoint("TOPLEFT", GAP, -35)
-    nameHeader:SetText("Threat ranking")
-    local percentHeader = MakeLabel(frame, "GameFontNormalSmall", 86)
-    percentHeader:SetPoint("TOPRIGHT", -GAP, -35)
-    percentHeader:SetJustifyH("RIGHT")
-    percentHeader:SetText("To pull")
+    local contextText = enemy
     local empty = MakeLabel(frame, "GameFontHighlightSmall", saved.width - 24)
-    empty:SetPoint("TOPLEFT", GAP, -35)
+    empty:SetPoint("TOPLEFT", GAP, -GAP)
     if empty.SetWordWrap then empty:SetWordWrap(true) end
     empty:SetTextColor(0.75, 0.80, 0.84)
 
@@ -113,7 +129,7 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
         -- Allocate only enough row widgets for the viewport; reuse on scroll.
         for index = #rows + 1, count do
             local line = CreateFrame("Button", nil, frame)
-            line:SetSize(200, ROW_HEIGHT - 3)
+            line:SetSize(200, ROW_HEIGHT - 2)
             local track = line:CreateTexture(nil, "BACKGROUND")
             track:SetAllPoints()
             track:SetColorTexture(0.13, 0.115, 0.09, 0.96)
@@ -122,14 +138,14 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
             fill:SetPoint("BOTTOMLEFT")
             fill:SetWidth(1)
             local icon = line:CreateTexture(nil, "OVERLAY")
-            icon:SetSize(16, 16)
-            icon:SetPoint("LEFT", 5, 0)
+            icon:SetSize(13, 13)
+            icon:SetPoint("LEFT", 3, 0)
             local member = MakeLabel(line, "GameFontHighlightSmall", saved.width - 116)
             local sub = MakeLabel(line, "GameFontHighlightSmall", saved.width - 116)
             sub:SetTextColor(0.80, 0.74, 0.60)
             sub:Hide()
-            local percent = MakeLabel(line, "GameFontHighlightSmall", 76)
-            percent:SetPoint("RIGHT", -6, 0)
+            local percent = MakeLabel(line, "GameFontHighlightSmall", 66)
+            percent:SetPoint("RIGHT", -4, 0)
             percent:SetJustifyH("RIGHT")
             local view = { frame = line, fill = fill, icon = icon, member = member, sub = sub, percent = percent }
             rows[index] = view
@@ -157,8 +173,8 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
     local scroll = CreateFrame("Slider", nil, frame)
     scroll:SetOrientation("VERTICAL")
     scroll:EnableMouse(true)
-    scroll:SetWidth(12)
-    scroll:SetPoint("TOPRIGHT", -GAP, -83)
+    scroll:SetWidth(10)
+    scroll:SetPoint("TOPRIGHT", -GAP, -GAP)
     scroll:SetValueStep(1)
     if scroll.SetObeyStepOnDrag then scroll:SetObeyStepOnDrag(true) end
     local rail = scroll:CreateTexture(nil, "BACKGROUND")
@@ -167,15 +183,16 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
     rail:SetWidth(4)
     rail:SetColorTexture(0.20, 0.17, 0.12, 1)
     local thumb = scroll:CreateTexture(nil, "ARTWORK")
-    thumb:SetSize(10, 18)
+    thumb:SetSize(8, 15)
     thumb:SetColorTexture(0.63, 0.49, 0.26, 1)
     scroll:SetThumbTexture(thumb)
     scroll:Hide()
 
     local snapshot, offset, maximum = nil, 0, 0
     local rendering, record = false, nil
+    local nativeBodyHeight, bodyWidth
     local originalTitle, displayedTitle
-    local titleAPI = {issecretvalue=issecretvalue}
+    local titleAPI = geometryAPI
 
     local function ReadNativeTitle()
         if not record or type(record.typeName.GetText) ~= "function" then return nil end
@@ -205,7 +222,12 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
         self:SetParent(record.container)
         self:ClearAllPoints()
         self:SetPoint("TOPLEFT", record.header, "BOTTOMLEFT", 0, 0)
-        self:SetPoint("BOTTOMRIGHT", record.container, "BOTTOMRIGHT", 0, 0)
+        self:SetPoint("TOPRIGHT", record.header, "BOTTOMRIGHT", 0, 0)
+        local containerHeight, headerHeight = ReadNumber(record.container, "GetHeight"), ReadNumber(record.header, "GetHeight")
+        if not containerHeight or not headerHeight or containerHeight < headerHeight then error("Native body height unavailable") end
+        nativeBodyHeight = math.max(1, containerHeight - headerHeight)
+        bodyWidth = ReadNumber(self, "GetWidth") or ReadNumber(record.header, "GetWidth")
+        self:SetHeight(nativeBodyHeight)
         -- Above the native list, but still on this native window's strata.
         self:SetFrameStrata(record.native:GetFrameStrata())
         self:SetFrameLevel(record.container:GetFrameLevel() + 40)
@@ -216,6 +238,7 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
         self:Hide()
         RestoreNativeTitle()
         record, snapshot, offset, rendering = nil, nil, 0, false
+        nativeBodyHeight, bodyWidth = nil, nil
     end
 
     function frame:SetThreatVisible(visible)
@@ -234,18 +257,85 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
         offset = 0
     end
 
-    function frame:UpdateHeader(view)
-        -- One temporary presentation-only change to the actual native
-        -- fontstring, rather than a second label drawn on top. Preserve
-        -- Blizzard's font, color, anchoring, and native background.
+    local function ShortTitle(text, limit)
+        -- Count complete UTF-8 code points; never cut a name mid-character.
+        local chars = {}
+        for char in text:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+            chars[#chars + 1] = char
+            if #chars > limit then
+                chars[limit] = "…"
+                return table.concat(chars, "", 1, limit)
+            end
+        end
+        return text
+    end
+
+    function frame:UpdateHeader(view, nextSnapshot)
+        -- The stock category FontString retains its own style and anchors.
+        -- Never feed an opaque enemy name into this native title: the
+        -- conditional restore depends on readable text. Such names are
+        -- displayed in our compact body context instead.
         local current = ReadNativeTitle()
         if not current or not record or type(record.typeName.SetText) ~= "function" then return false end
-        local wanted = view == addon.View.Multi and "Threat Overview" or "Threat"
+        local wanted = view == addon.View.Multi and "Threat Multi" or "Threat"
+        local details = nextSnapshot or snapshot
+        if details and not details.multi and (view == addon.View.Single or details.inspected)
+            and not details.nativeName and addon.Readable(titleAPI, details.enemyName, "string") then
+            local width = ReadNumber(record.typeName, "GetWidth")
+            local maxChars = width and math.max(8, math.min(48, math.floor(width / 7))) or 40
+            local full = "Threat: " .. details.enemyName
+            -- Keep the enemy readable rather than spending scarce header space on a prefix.
+            wanted = ShortTitle(full, maxChars) == full and full or ShortTitle(details.enemyName, maxChars)
+        end
         if current == displayedTitle and current == wanted then return true end
         if current ~= displayedTitle then originalTitle = current end
         local ok = pcall(record.typeName.SetText, record.typeName, wanted)
         if ok then displayedTitle = wanted end
         return ok
+    end
+
+    local function ScreenSpace(self)
+        local top = ReadNumber(self, "GetTop")
+        local bottom = ReadNumber(UIParent, "GetBottom")
+        local scale = ReadNumber(self, "GetEffectiveScale")
+        local uiScale = ReadNumber(UIParent, "GetEffectiveScale")
+        if top and bottom and scale and scale > 0 and uiScale then
+            return math.max(0, top - bottom * uiScale / scale - 2)
+        end
+    end
+
+    local function Context(snapshot)
+        if snapshot.multi then
+            if snapshot.notice then return snapshot.notice end
+            if snapshot.overviewRole == addon.OverviewRole.Tank then return "Tank control" end
+            return nil
+        end
+        local parts = {}
+        if snapshot.sourceLabel == "Focus" or snapshot.sourceLabel == "Tank" then
+            parts[#parts + 1] = snapshot.sourceLabel .. (snapshot.sourceName and ": " .. snapshot.sourceName or "")
+        end
+        if snapshot.multipleHolders then parts[#parts + 1] = "Multiple aggro holders"
+        elseif snapshot.aggroHolder and not snapshot.aggroRow then
+            parts[#parts + 1] = "Aggro: " .. snapshot.aggroHolder
+        end
+        return #parts > 0 and table.concat(parts, " · ") or nil
+    end
+
+    local function EmptyText(snapshot, capacity)
+        if capacity == 0 and #snapshot.rows > 0 then return "Not enough space" end
+        if snapshot.multi then
+            if (snapshot.partialCount or 0) > 0 or (snapshot.ambiguous or 0) > 0 then return "No readable enemies" end
+            return "No engaged enemies"
+        end
+        if not snapshot.enemyToken then
+            if snapshot.sourceLabel == "Focus" then return "Set focus to an enemy or tank" end
+            if snapshot.sourceLabel == "Tank" then return "No readable tank target" end
+            return "Select an enemy"
+        end
+        if (snapshot.restrictedCount or 0) > 0 then return "Threat restricted" end
+        if (snapshot.unavailableCount or 0) > 0 then return "Threat unavailable" end
+        if snapshot.aggroHolder and not snapshot.aggroRow then return "Pet has aggro; pets hidden" end
+        return "No threat yet"
     end
 
     local function Render(self, nextSnapshot)
@@ -254,16 +344,29 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
         if nextSnapshot then snapshot = nextSnapshot end
         if not snapshot then rendering = false return end
         if not record then rendering = false return end
-        local width, height = self:GetWidth(), self:GetHeight()
-        local geometryAPI = {issecretvalue=issecretvalue}
-        if not addon.IsNumber(geometryAPI, width) or not addon.IsNumber(geometryAPI, height)
-            or width < 100 or height < 30 then
-            rendering = false return
+        -- Use only an actually read layout dimension. If the client
+        -- withholds geometry in combat, retain our last known static
+        -- viewport instead of accessing any restricted value.
+        bodyWidth = ReadNumber(self, "GetWidth") or bodyWidth
+        local containerHeight, headerHeight = ReadNumber(record.container, "GetHeight"), ReadNumber(record.header, "GetHeight")
+        if containerHeight and headerHeight and containerHeight >= headerHeight then
+            nativeBodyHeight = math.max(1, containerHeight - headerHeight)
         end
-        local compact = height < 105
-        local rowHeight = snapshot.multi and not compact and OVERVIEW_ROW_HEIGHT or ROW_HEIGHT
-        local startY = compact and 30 or 48
-        local capacity = math.min(addon.MaxRows, math.max(0, math.floor((height - startY - 15) / rowHeight)))
+        local width = bodyWidth
+        if not width or width < 100 or not nativeBodyHeight then
+            rendering = false
+            return
+        end
+        if not self:UpdateHeader(saved.viewMode, snapshot) then error("Native title unavailable") end
+        local context = Context(snapshot)
+        local hasMarker = not snapshot.multi and SetMarkerIcon(enemyMarker, snapshot.marker, snapshot.nativeMarker)
+        local opaqueName = not snapshot.multi and snapshot.nativeName
+        local hasContext = context or hasMarker or opaqueName or snapshot.inspected
+        local partial = snapshot.multi and ((snapshot.partialCount or 0) > 0 or (snapshot.ambiguous or 0) > 0 or (snapshot.limited or 0) > 0)
+            or not snapshot.multi and ((snapshot.restrictedCount or 0) > 0 or (snapshot.unavailableCount or 0) > 0)
+        local height, capacity, startY, hasFooter = addon.ThreatBodyLayout(
+            nativeBodyHeight, #snapshot.rows, hasContext, partial, ScreenSpace(self))
+        if ReadNumber(self, "GetHeight") ~= height then self:SetHeight(height) end
         local visible = {}
         if capacity > 0 then visible, offset, maximum = addon.VisibleRows(snapshot, capacity, offset)
         else offset, maximum = 0, 0 end
@@ -275,63 +378,41 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
         scroll:EnableMouse(interactive)
         back:EnableMouse(interactive)
         if snapshot.inspected then back:Show() else back:Hide() end
-        enemy:SetWidth(math.max(40, width - 2 * GAP - (snapshot.inspected and 48 or 0)))
-        holder:SetWidth(width - 2 * GAP)
-        nameHeader:SetWidth(math.max(30, width - 100))
-        empty:SetWidth(width - 2 * GAP)
-        footer:SetWidth(width - 2 * GAP)
-        nameHeader:ClearAllPoints()
-        nameHeader:SetPoint("TOPLEFT", GAP, compact and -18 or -35)
-        percentHeader:ClearAllPoints()
-        percentHeader:SetPoint("TOPRIGHT", -GAP - (overflow and SCROLL_WIDTH or 0), compact and -18 or -35)
-        empty:ClearAllPoints()
-        empty:SetPoint("TOPLEFT", GAP, compact and -18 or -35)
-        if compact then holder:Hide() else holder:Show() end
-
-        enemy:ClearAllPoints()
-        enemy:SetPoint("TOPLEFT", GAP, -5)
-        enemyMarker:Hide()
-        if snapshot.multi then
-            local control = snapshot.overviewRole == addon.OverviewRole.Tank
-            enemy:SetText(control and "Multiple targets · Tank control" or "Multiple targets · Personal threat")
-            holder:SetText(snapshot.notice or "Click an enemy to inspect")
-            nameHeader:SetText("Enemy")
-            percentHeader:SetText(control and "Control" or "To pull")
+        if not hasMarker then enemyMarker:Hide() end
+        contextText:ClearAllPoints()
+        local inset = hasMarker and GAP + 16 or GAP
+        contextText:SetPoint("TOPLEFT", inset, -3)
+        contextText:SetWidth(math.max(30, width - inset - GAP - (snapshot.inspected and 48 or 0)))
+        if opaqueName then
+            SetEnemyName(contextText, snapshot.enemyName, snapshot.nativeName)
+            contextText:Show()
+        elseif context then
+            contextText:SetText(context)
+            contextText:Show()
         else
-            local source = snapshot.sourceLabel or "Target"
-            if snapshot.sourceName then source = source .. " (" .. snapshot.sourceName .. ")" end
-            if SetMarkerIcon(enemyMarker, snapshot.marker, snapshot.nativeMarker) then
-                enemy:ClearAllPoints()
-                enemy:SetPoint("TOPLEFT", GAP + 18, -5)
-                enemy:SetWidth(math.max(28, width - 2 * GAP - 18 - (snapshot.inspected and 48 or 0)))
-            end
-            SetEnemyName(enemy, snapshot.enemyName or "No enemy", snapshot.nativeName, source .. ": ")
-            if snapshot.multipleHolders then
-                holder:SetText("Aggro: multiple reported")
-            else
-                holder:SetText(snapshot.aggroHolder and ("Aggro: " .. snapshot.aggroHolder) or "Aggro: unknown")
-            end
-            nameHeader:SetText("Threat ranking")
-            percentHeader:SetText("To pull")
+            contextText:Hide()
         end
-        if hasRows then
-            nameHeader:Show()
-            percentHeader:Show()
-            empty:Hide()
+        empty:SetWidth(width - 2 * GAP)
+        empty:ClearAllPoints()
+        empty:SetPoint("TOPLEFT", GAP, -startY)
+        if hasRows then empty:Hide()
         else
-            nameHeader:Hide()
-            percentHeader:Hide()
-            empty:SetText(capacity == 0 and #snapshot.rows > 0 and "Enlarge the native meter to see threat." or (snapshot.message or "No threat data."))
+            empty:SetText(EmptyText(snapshot, capacity))
             empty:Show()
         end
+        footer:SetWidth(width - 2 * GAP)
+        -- Footer follows the actual rows, not the bottom of a large stock
+        -- viewport. Usually there is no footer at all.
+        footer:ClearAllPoints()
+        footer:SetPoint("TOPLEFT", GAP, -startY - #visible * ROW_HEIGHT - 1)
 
         EnsureRows(#visible)
         for index, view in ipairs(rows) do
             local row = visible[index]
             if row then
-                view.frame:SetSize(rowWidth, rowHeight - 3)
+                view.frame:SetSize(rowWidth, ROW_HEIGHT - 2)
                 view.frame:ClearAllPoints()
-                view.frame:SetPoint("TOPLEFT", GAP, -startY - (index - 1) * rowHeight)
+                view.frame:SetPoint("TOPLEFT", GAP, -startY - (index - 1) * ROW_HEIGHT)
                 local text, level, color
                 view.member:ClearAllPoints()
                 view.member:SetTextColor(0.94, 0.95, 0.96)
@@ -340,20 +421,22 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
                     view.frame:EnableMouse(interactive)
                     view.frame:EnableMouseWheel(interactive)
                     local hasMarker = SetMarkerIcon(view.icon, row.marker, row.nativeMarker)
-                    local inset = hasMarker and 25 or 6
-                    -- Names and markers are the primary information. Only
-                    -- show a second line when the holder was confirmed.
-                    view.member:SetWidth(math.max(15, rowWidth - inset - 82))
+                    local inset = hasMarker and 20 or 5
+                    -- One row per enemy. A confirmed non-self holder gets
+                    -- a short, muted secondary column only when there is room.
+                    local holderWidth = row.holder and row.holder ~= "You" and row.holder ~= "Name unavailable"
+                        and rowWidth >= 245 and math.min(92, math.floor(rowWidth * 0.24)) or 0
+                    view.member:SetWidth(math.max(15, rowWidth - inset - 70 - holderWidth))
                     SetEnemyName(view.member, row.name, row.nativeName)
-                    if row.holder and not compact then
-                        view.member:SetPoint("TOPLEFT", inset, -2)
+                    view.member:SetPoint("LEFT", inset, 0)
+                    if holderWidth > 0 then
                         view.sub:ClearAllPoints()
-                        view.sub:SetPoint("BOTTOMLEFT", inset, 2)
-                        view.sub:SetWidth(math.max(15, rowWidth - inset - 82))
-                        view.sub:SetText("Aggro: " .. row.holder)
+                        view.sub:SetPoint("RIGHT", -70, 0)
+                        view.sub:SetWidth(holderWidth - 4)
+                        view.sub:SetJustifyH("RIGHT")
+                        view.sub:SetText(row.holder)
                         view.sub:Show()
                     else
-                        view.member:SetPoint("LEFT", inset, 0)
                         view.sub:Hide()
                     end
                     text, level = row.display, row.level
@@ -367,9 +450,9 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
                     view.frame:EnableMouseWheel(false)
                     view.sub:Hide()
                     local hasIcon = SetClassIcon(view.icon, row)
-                    local inset = hasIcon and 25 or 6
+                    local inset = hasIcon and 20 or 5
                     view.member:SetPoint("LEFT", inset, 0)
-                    view.member:SetWidth(math.max(15, rowWidth - inset - 82))
+                    view.member:SetWidth(math.max(15, rowWidth - inset - 70))
                     view.member:SetText(tostring(row.rank) .. ". " .. row.name)
                     if row.isPlayer then view.member:SetTextColor(0.52, 0.94, 0.92) end
                     level = addon.WarningLevel(row, saved)
@@ -407,29 +490,22 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
         if overflow then
             scroll:ClearAllPoints()
             scroll:SetPoint("TOPRIGHT", -GAP, -startY)
-            scroll:SetHeight(math.max(18, #visible * rowHeight - 3))
+            scroll:SetHeight(math.max(18, #visible * ROW_HEIGHT - 2))
             scroll:SetMinMaxValues(0, maximum)
             scroll:SetValue(offset)
             scroll:Show()
         else
             scroll:Hide()
         end
-        if hasRows then
-            local count = tostring(snapshot.total or #snapshot.rows) .. (snapshot.multi and " enemies" or " readable")
-            if snapshot.multi then
-                if snapshot.partialCount > 0 or snapshot.ambiguous > 0 then count = count .. " · partial" end
-                if snapshot.limited > 0 then count = count .. " · capped" end
-            else
-                if snapshot.restrictedCount > 0 or snapshot.unavailableCount > 0 then
-                    count = count .. " · partial data"
-                end
-                if not snapshot.ownRow and snapshot.restrictedCount == 0 and snapshot.unavailableCount == 0 then
-                    count = count .. " · you: —"
-                end
-            end
-            footer:SetText(count)
+        if hasRows and hasFooter then
+            local pieces = {}
+            if overflow then pieces[#pieces + 1] = tostring(#visible) .. "/" .. tostring(#snapshot.rows) end
+            if partial then pieces[#pieces + 1] = "Partial" end
+            if snapshot.multi and (snapshot.limited or 0) > 0 then pieces[#pieces + 1] = "Capped" end
+            footer:SetText(table.concat(pieces, " · "))
+            footer:Show()
         else
-            footer:SetText("")
+            footer:Hide()
         end
         rendering = false
     end

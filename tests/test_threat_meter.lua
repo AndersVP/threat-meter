@@ -280,8 +280,8 @@ local function MakeRegion(kind, parent)
         end,
         SetPoint = function(self, ...)
             self.point = {...}
-            if self.point[1] == "BOTTOMRIGHT" and type(self.point[2]) == "table" and self.kind == "Frame" then
-                self:SetSize(self.point[2]:GetWidth(), self.point[2]:GetHeight() - 32)
+            if self.point[1] == "TOPRIGHT" and type(self.point[2]) == "table" and self.kind == "Frame" then
+                self:SetSize(self.point[2]:GetWidth(), self:GetHeight())
             end
         end,
         ClearAllPoints = function(self) self.point = nil end,
@@ -295,6 +295,7 @@ local function MakeRegion(kind, parent)
         GetEffectiveScale = function() return 1 end,
         GetLeft = function() return 0 end,
         GetBottom = function() return 0 end,
+        GetTop = function(self) return rawget(self, "top") or 600 end,
         SetWidth = function(self, width) self.width = width end,
         CreateTexture = function(self)
             local region = MakeRegion("Texture", self)
@@ -331,6 +332,7 @@ local function NativeMeter(index)
     native.container = MakeRegion("Container", native)
     native.container:SetSize(400, 232)
     native.header = MakeRegion("Header", native)
+    native.header:SetSize(400, 32)
     native.dropdown = MakeRegion("Dropdown", native)
     native.typeName = MakeRegion("FontString", native.dropdown)
     native.typeName:SetText("Healing Done")
@@ -436,53 +438,70 @@ setters.CWThreatMeter_ShowPets(false)
 assert(not getters.CWThreatMeter_ShowPets())
 setters.CWThreatMeter_ShowPets(true)
 assert(controls.CWThreatMeter_TargetFrameThreat == "checkbox" and getters.CWThreatMeter_TargetFrameThreat())
-local function SelectorFor(nativeWindow)
+local function SelectorFor(nativeWindow, view)
+    local mode = 0
     for _, item in ipairs(frames) do
-        if item.kind == "Button" and item.parent == nativeWindow and item.scripts.OnClick then return item end
+        if item.kind == "Button" and item.parent == nativeWindow and item.scripts.OnClick then
+            mode = mode + 1
+            if mode == (view or addon.View.Single) then return item end
+        end
     end
 end
-local function ClickSelector(nativeWindow)
-    local button = assert(SelectorFor(nativeWindow), "independent selector exists")
+local function ClickSelector(nativeWindow, view)
+    local button = assert(SelectorFor(nativeWindow, view), "independent selector exists")
     button.scripts.OnClick(button)
 end
-assert(SelectorFor(native), "selector is in the existing meter, without modifying its dropdown")
+assert(SelectorFor(native) and SelectorFor(native, addon.View.Multi), "mode buttons on the existing meter, without modifying its dropdown")
 assert(menuMutations == 0)
 Fire("PLAYER_ENTERING_WORLD")
 local window = frames[2]
 assert(not window:IsShown(), "never opens on login")
 assert(native.typeName.text == "Healing Done", "native label unchanged on login")
 local stockFont, stockColor = native.typeName.font, native.typeName.color
+units.target.name = "Enemy"
+local selectedTitle = "Threat: " .. units.target.name
 native.shown = false
 local frameCount = #frames
 SlashCmdList.CWTHREATMETER("show")
 assert(not window:IsShown() and #frames == frameCount, "unavailable native window never opens a fallback")
 native.shown = true
 ClickSelector(native)
-assert(window:IsShown() and native.typeName.text == "Threat", "native fontstring displays Threat")
+assert(window:IsShown() and native.typeName.text == selectedTitle, "native fontstring displays enemy")
 assert(window.parent == native.container)
 combat = true
 Fire("PLAYER_REGEN_DISABLED")
 ClickSelector(native)
-assert(CWThreatMeterSettings.viewMode == addon.View.Single and native.typeName.text == "Threat")
+assert(CWThreatMeterSettings.viewMode == addon.View.Single and native.typeName.text == selectedTitle)
 combat = false
 Fire("PLAYER_REGEN_ENABLED")
-ClickSelector(native)
-assert(CWThreatMeterSettings.viewMode == addon.View.Multi and native.typeName.text == "Threat Overview")
-ClickSelector(native)
+ClickSelector(native, addon.View.Multi)
+assert(CWThreatMeterSettings.viewMode == addon.View.Multi and native.typeName.text == "Threat Multi")
+ClickSelector(native, addon.View.Multi)
 assert(not window:IsShown() and native.typeName.text == "Healing Done")
 ClickSelector(native)
-assert(window:IsShown() and native.typeName.text == "Threat")
+assert(window:IsShown() and native.typeName.text == selectedTitle)
 assert(native.nativeType == "Healing" and native.typeName.font == stockFont and native.typeName.color == stockColor,
     "only actual native title text changes; font/color/category intact")
 threats.player = {false, 0, 40, 45, 400}
 threats.raid2 = {true, 3, 100, 100, 1000}
 Fire("PLAYER_TARGET_CHANGED")
-assert(window.height == 200 and lastQueriedEnemy == "target", "native body bounds stay fixed")
+assert(window.height == 200 and lastQueriedEnemy == "target", "native footprint is covered")
+units.target.name = "New enemy"
+Fire("PLAYER_TARGET_CHANGED")
+assert(native.typeName.text == "Threat: New enemy")
+units.target.name = selectedTitle:sub(9)
+Fire("PLAYER_TARGET_CHANGED")
+assert(native.typeName.text == selectedTitle)
+units.target.name = secret
+Fire("PLAYER_TARGET_CHANGED")
+assert(native.typeName.text == "Threat", "opaque name is never written to native title")
+units.target.name = selectedTitle:sub(9)
+Fire("PLAYER_TARGET_CHANGED")
 -- Settings/commands drive the live query source. Selected target changes do
 -- not change the enemy while following focus.
 units.focus = {name = "Focus mob", hostile = true, guid = "focus-live"}
 setters.CWThreatMeter_SourceMode(addon.Source.Focus)
-assert(lastQueriedEnemy == "focus")
+assert(lastQueriedEnemy == "focus" and native.typeName.text == "Threat: Focus mob")
 Fire("PLAYER_TARGET_CHANGED")
 assert(lastQueriedEnemy == "focus")
 units.focus = nil
@@ -521,13 +540,13 @@ ClickSelector(native)
 native:SetMinimized(true)
 local minimizedQueries = threatQueries
 window.scripts.OnUpdate(window, 0.6)
-assert(not window:IsVisible() and native.typeName.text == "Threat" and threatQueries == minimizedQueries)
+assert(not window:IsVisible() and native.typeName.text == selectedTitle and threatQueries == minimizedQueries)
 native:SetMinimized(false)
 assert(window:IsVisible())
 native:SetIsEditing(true)
 assert(not window:IsShown() and native.typeName.text == "Damage" and not SelectorFor(native):IsShown(), "native Edit Mode restored title and hid the selector")
 native:SetIsEditing(false)
-assert(window:IsShown() and native.typeName.text == "Threat")
+assert(window:IsShown() and native.typeName.text == selectedTitle)
 native:SetNonInteractive(true)
 assert(not window.mouseEnabled and not SelectorFor(native):IsShown())
 native:SetNonInteractive(false)
@@ -538,7 +557,7 @@ DamageMeter:SetupSessionWindow(2)
 local secondary = DamageMeterSessionWindow2
 ClickSelector(secondary)
 assert(window.parent == secondary.container and native.typeName.text == "Damage"
-    and secondary.typeName.text == "Threat" and native.nativeType == "Damage" and secondary.nativeType == "Healing")
+    and secondary.typeName.text == selectedTitle and native.nativeType == "Damage" and secondary.nativeType == "Healing")
 local repeatHooks = hookCount
 ClickSelector(secondary)
 assert(hookCount == repeatHooks, "one post-hook set per native window")
@@ -552,21 +571,53 @@ for _, item in ipairs(frames) do
     if item.kind == "Slider" then slider = item end
 end
 assert(slider and not slider:IsShown())
-window:SetSize(400, 138)
+local nativeOriginalHeight = native.container.height
+native.container:SetSize(400, 138)
+local nativeSmallHeight = native.container.height
 groupSize = 10
 for index = 2, 10 do threats["raid" .. index] = {false,0,50,100,10000+index} end
 Fire("GROUP_ROSTER_UPDATE")
-assert(slider:IsShown() and slider.maximum == 7, "scrollbar appears only when necessary")
+assert(not slider:IsShown() and window.height >= 180 and native.container.height == nativeSmallHeight,
+    "auto-expands addon body for ten readable players without resizing native container")
+local function CountVisibleRows()
+    local count = 0
+    for _, item in ipairs(frames) do
+        if item.parent == window and item.kind == "Button" and item.scripts.OnMouseWheel and item:IsVisible() then
+            assert(item.height == 15, "compact row height")
+            count = count + 1
+        end
+    end
+    return count
+end
+assert(CountVisibleRows() == 10)
+groupSize = 12
+for index = 11, 12 do threats["raid" .. index] = {false,0,50,100,10000+index} end
+Fire("GROUP_ROSTER_UPDATE")
+assert(slider:IsShown() and slider.maximum == 2 and CountVisibleRows() == 10, "scroll after ten")
 local beforeScrollQueries = threatQueries
 window.scripts.OnMouseWheel(window, -1)
 assert(slider.value == 1 and threatQueries == beforeScrollQueries, "scrolling reuses snapshot")
-slider:SetValue(7)
-assert(slider.value == 7)
+slider:SetValue(2)
+assert(slider.value == 2)
 Fire("PLAYER_TARGET_CHANGED")
 assert(slider.value == 0, "target change resets scroll")
+window.top = 130
+Fire("GROUP_ROSTER_UPDATE")
+assert(CountVisibleRows() < 10 and slider:IsShown(), "screen-edge fallback scrolls sooner")
+window.top = 600
+Fire("GROUP_ROSTER_UPDATE")
+assert(CountVisibleRows() == 10)
+native.container.height = secret
+window.top = secret
+Fire("GROUP_ROSTER_UPDATE")
+assert(CountVisibleRows() == 10 and slider:IsShown(), "restricted geometry uses only last readable footprint")
+native.container.height = nativeSmallHeight
+window.top = 600
 groupSize = 3
 Fire("GROUP_ROSTER_UPDATE")
-assert(not slider:IsShown(), "scrollbar disappears when no longer needed")
+assert(not slider:IsShown() and window.height == nativeSmallHeight - 32, "shrinks back to native body footprint")
+native.container:SetSize(400, nativeOriginalHeight)
+Fire("GROUP_ROSTER_UPDATE")
 command("hide")
 assert(not window:IsShown() and not getters.CWThreatMeter_Enabled())
 local priorQueryCount = threatQueries
@@ -601,8 +652,8 @@ multiThreats.nameplate1 = {player={true,3,100,100,1000}}
 multiThreats.nameplate2 = {player={false,1,90,100,900}}
 command("multi")
 assert(CWThreatMeterSettings.viewMode == addon.View.Multi and window.parent == native.container
-    and native.typeName.text == "Threat Overview")
-assert(window.height == 200, "overview uses existing native bounds")
+    and native.typeName.text == "Threat Multi")
+assert(window.height == 200 and CountVisibleRows() == 2, "compact overview uses existing native bounds")
 local function VisibleRegion(predicate)
     for _, region in ipairs(regions) do
         if region:IsVisible() and predicate(region) then return region end
@@ -656,6 +707,29 @@ Fire("NAME_PLATE_UNIT_REMOVED", "nameplate2")
 Fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
 window.scripts.OnUpdate(window, 0.6)
 assert(FirstClickableEnemy() and window.height == 200, "reused nameplate invalidates old inspection")
+-- Multi also grows to ten compact enemies, and never modifies Blizzard's size.
+native.container:SetSize(400, 138)
+local expandedTokens = {"nameplate2"}
+for index = 3, 11 do
+    local token = "nameplate" .. index
+    units[token] = {name="Mob " .. index, guid="multi-" .. index, hostile=true}
+    multiThreats[token] = {player={false, 0, 40, 100, 400}}
+    expandedTokens[#expandedTokens+1] = token
+end
+plateTokens = expandedTokens
+window.scripts.OnUpdate(window, 0.6)
+assert(CountVisibleRows() == 10 and not slider:IsShown() and window.height >= 180 and native.container.height == 138)
+units.nameplate12 = {name="Mob 12", guid="multi-12", hostile=true}
+multiThreats.nameplate12 = {player={false, 0, 40, 100, 400}}
+plateTokens[#plateTokens+1] = "nameplate12"
+window.scripts.OnUpdate(window, 0.6)
+assert(CountVisibleRows() == 10 and slider:IsShown() and slider.maximum == 1, "multi scrolls only beyond ten")
+plateTokens = {"nameplate2"}
+for index = 3, 12 do units["nameplate" .. index], multiThreats["nameplate" .. index] = nil, nil end
+window.scripts.OnUpdate(window, 0.6)
+assert(not slider:IsShown() and window.height == 106, "multi shrinks to native footprint")
+native.container:SetSize(400, 232)
+window.scripts.OnUpdate(window, 0.6)
 command("control")
 assert(CWThreatMeterSettings.viewMode == addon.View.Multi and CWThreatMeterSettings.overviewRole == addon.OverviewRole.Tank)
 command("hide")
@@ -691,7 +765,7 @@ end
 assert(targetText and targetText:IsVisible() and not targetText.mouseEnabled)
 targetPlate = nil
 eventFrame.scripts.OnUpdate(eventFrame, 0.25)
-assert(targetText:IsVisible(), "target frame text works without nameplates")
+assert(targetText:IsVisible(), "target frame bar works without nameplates")
 command("targetframe")
 assert(not getters.CWThreatMeter_TargetFrameThreat() and not targetText:IsShown() and not eventFrame.scripts.OnUpdate)
 combat = false
@@ -705,4 +779,4 @@ assert(not window:IsShown() and native.typeName.text == "Healing Done" and menuM
 combat = false
 Fire("PLAYER_REGEN_ENABLED")
 assert(menuMutations == 0)
-print("PASS: 40-player raid, combat awareness, native in-place selector, category, minimize, edit and secondary window, multi-target clicks, disappearing/reused identities, visibility and restricted values")
+print("PASS: title/compact layout, direct selectors, ten-row auto-expansion for group and multi, screen edge, 40-player raid, native lifecycle, inspection, restricted data and independent target indicators")

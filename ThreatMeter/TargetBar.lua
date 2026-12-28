@@ -50,62 +50,81 @@ local colors = {
     danger = {0.60, 0.17, 0.14},
     unavailable = {0.36, 0.35, 0.33}
 }
-local labelColors = {
-    normal = {0.87, 0.78, 0.53},
-    warning = {1, 0.72, 0.26},
-    danger = {1, 0.43, 0.36},
-    unavailable = {0.68, 0.65, 0.60}
-}
-
-function addon.CreateTargetBar(api, settings, driver)
-    local frame = CreateFrame("Frame", nil, UIParent)
-    frame:SetSize(BAR_WIDTH, BAR_HEIGHT)
-    frame:EnableMouse(false)
-    frame:Hide()
-    local border = frame:CreateTexture(nil, "BACKGROUND")
+-- Both displays use the same bronze outline, recessed track and muted fill.
+local function CreateBar(width, height)
+    local bar = CreateFrame("Frame", nil, UIParent)
+    bar:SetSize(width, height)
+    bar:EnableMouse(false)
+    bar:Hide()
+    local border = bar:CreateTexture(nil, "BACKGROUND")
     border:SetAllPoints()
-    border:SetColorTexture(0.55, 0.43, 0.25, 0.95)
-    local background = frame:CreateTexture(nil, "BORDER")
+    border:SetColorTexture(0.55, 0.43, 0.25, 1)
+    local background = bar:CreateTexture(nil, "BORDER")
     background:SetPoint("TOPLEFT", 1, -1)
     background:SetPoint("BOTTOMRIGHT", -1, 1)
-    background:SetColorTexture(0.055, 0.05, 0.04, 0.86)
-    local fill = frame:CreateTexture(nil, "ARTWORK")
+    background:SetColorTexture(0.055, 0.05, 0.04, 0.94)
+    local fill = bar:CreateTexture(nil, "ARTWORK")
     fill:SetPoint("TOPLEFT", 1, -1)
     fill:SetPoint("BOTTOMLEFT", 1, 1)
     fill:SetWidth(1)
-    local label = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local label = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     label:SetAllPoints()
     label:SetTextColor(1, 0.94, 0.8)
     label:SetShadowColor(0, 0, 0, 1)
     label:SetShadowOffset(1, -1)
+    return bar, fill, label
+end
 
-    -- Text only above the primary target unit frame. It has no border, fill,
-    -- click target or interaction with the native target/target-of-target controls.
-    -- Anchor the addon-owned region outside combat, then only update our text.
-    local targetText = CreateFrame("Frame", nil, UIParent)
-    targetText:SetSize(102, 14)
-    targetText:EnableMouse(false)
-    targetText:Hide()
-    local unitLabel = targetText:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    unitLabel:SetAllPoints()
-    unitLabel:SetShadowColor(0, 0, 0, 1)
-    unitLabel:SetShadowOffset(1, -1)
+local function UpdateBar(bar, fill, label, width, text, color, fraction)
+    label:SetText(text)
+    if fraction and fraction > 0 then
+        fill:SetWidth((width - 2) * math.min(1, fraction))
+        fill:SetColorTexture(color[1], color[2], color[3], 0.96)
+        fill:Show()
+    else
+        fill:Hide()
+    end
+    bar:Show()
+end
+
+-- Only read a verified existing child reference, never change the unit
+-- frame or its children. The reputation/name strip follows mirrored layouts.
+local function NameStrip(api, native)
+    local content = native.TargetFrameContent
+    if not Accessible(api, content) then return nil end
+    local main = content.TargetFrameContentMain
+    if not Accessible(api, main) then return nil end
+    local strip = main.ReputationColor
+    if Accessible(api, strip) then return strip end
+end
+
+function addon.CreateTargetBar(api, settings, driver)
+    local frame, fill, label = CreateBar(BAR_WIDTH, BAR_HEIGHT)
+    local targetBar, unitFill, unitLabel = CreateBar(BAR_WIDTH, 12)
+    local targetWidth = BAR_WIDTH
     local anchoredTarget, targetAnchor
     local function PrepareTargetFrame()
         if SafeCall(api, "InCombatLockdown") == true then return end
         local native = SafeCall(api, "GetTargetFrame")
         if not Accessible(api, native) then return end
-        if native == anchoredTarget then return end
-        local anchor = native
+        local anchor = NameStrip(api, native) or native
+        local width = BAR_WIDTH
+        if anchor ~= native then
+            local measured = RegionCall(api, anchor, "GetWidth")
+            if addon.IsNumber(api, measured) and measured >= 72 and measured <= 200 then width = measured end
+        end
+        if native == anchoredTarget and anchor == targetAnchor and width == targetWidth then return end
         local ok = pcall(function()
-            targetText:ClearAllPoints()
-            targetText:SetPoint("BOTTOM", anchor, "TOP", 0, 3)
+            targetBar:ClearAllPoints()
+            targetBar:SetSize(width, 12)
+            targetBar:SetPoint("BOTTOM", anchor, "TOP", 0, 2)
             local strata = RegionCall(api, native, "GetFrameStrata")
-            if addon.Readable(api, strata, "string") then targetText:SetFrameStrata(strata) end
+            if addon.Readable(api, strata, "string") then targetBar:SetFrameStrata(strata) end
             local level = RegionCall(api, native, "GetFrameLevel")
-            if addon.IsNumber(api, level) then targetText:SetFrameLevel(level + 5) end
+            if addon.IsNumber(api, level) then targetBar:SetFrameLevel(level + 5) end
         end)
-        if ok then anchoredTarget, targetAnchor = native, anchor end
+        if ok then anchoredTarget, targetAnchor, targetWidth = native, anchor, width
+        else anchoredTarget, targetAnchor = nil, nil; targetBar:Hide() end
     end
 
     local controller = {}
@@ -124,7 +143,7 @@ function addon.CreateTargetBar(api, settings, driver)
 
     local function Stop()
         HidePlate()
-        targetText:Hide()
+        targetBar:Hide()
         if ticking then driver:SetScript("OnUpdate", nil) end
         ticking, elapsed, failedPlate = false, 0, nil
     end
@@ -164,28 +183,22 @@ function addon.CreateTargetBar(api, settings, driver)
         local unitVisible = settings.targetFrameThreat and anchoredTarget and targetAnchor
             and RegionCall(api, anchoredTarget, "IsVisible") == true
             and SafeCall(api, "GetTargetFrame") == anchoredTarget
-        if not unitVisible then targetText:Hide() end
+        if not unitVisible then targetBar:Hide() end
         if not plateVisible and not unitVisible then return end
 
         local state = addon.ReadThreatState(api, "player", "target")
         local text, level, fraction = addon.TargetBarPresentation(state, settings)
         local color = colors[level] or colors.unavailable
-        local textColor = labelColors[level] or labelColors.unavailable
         if plateVisible then
-            label:SetText(text)
-            if fraction and fraction > 0 then
-                fill:SetWidth((BAR_WIDTH - 2) * math.min(1, fraction))
-                fill:SetColorTexture(color[1], color[2], color[3], 0.90)
-                fill:Show()
-            else
-                fill:Hide()
-            end
-            frame:Show()
+            UpdateBar(frame, fill, label, BAR_WIDTH, text, color, fraction)
         end
         if unitVisible then
-            unitLabel:SetText("Threat: " .. text)
-            unitLabel:SetTextColor(textColor[1], textColor[2], textColor[3])
-            targetText:Show()
+            -- Show the actual readable percentage even if holding aggro.
+            -- If the API only confirms aggro/state, don't invent 100%.
+            local unitText = state.pullPercent ~= nil and string.format("%.0f%%", state.pullPercent)
+                or (text == "NO DATA" and "—" or text)
+            local unitFraction = state.pullPercent ~= nil and math.min(1, state.pullPercent / 100) or fraction
+            UpdateBar(targetBar, unitFill, unitLabel, targetWidth, unitText, color, unitFraction)
         end
     end
 
@@ -207,7 +220,7 @@ function addon.CreateTargetBar(api, settings, driver)
         if refreshNow then
             failedPlate = nil
             HidePlate()
-            targetText:Hide()
+            targetBar:Hide()
             Refresh()
         end
     end
