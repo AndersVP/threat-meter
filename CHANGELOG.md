@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.4-dev
+- Correct target-frame threat-bar overhang: align to the visible health-bar container, not the padded name texture; keep the two-unit gap above the name strip and match the native scale.
+- Read layout only outside combat, retain the last valid alignment when withheld, and fall back safely on unsupported layouts. Nameplate bar, threat data, meter modes and preferences are unchanged.
+- Mock tests pass, including scale and restricted-geometry cases; exact visual alignment awaits the owner's live retest.
+
 ## 0.3.3-dev
 - Single native title includes the readable enemy; multi is now Threat Multi. Remove repeated headings, aggro summaries and ordinary counts; retain critical context, markers and warning states.
 - Prominent framed Threat and Multi controls above the left of each native header. Direct mode choice and click-active-to-return outside combat; no native dropdown injection.

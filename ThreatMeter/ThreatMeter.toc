@@ -2,7 +2,7 @@
 ## Title: Threat Meter
 ## Notes: Live group threat and multi-enemy aggro overview.
 ## Author: Chuckle Warriors
-## Version: 0.3.3-dev
+## Version: 0.3.4-dev
 ## IconTexture: Interface\Icons\Ability_Tracking
 ## X-Website: https://github.com/AndersVP/threat-meter
 ## SavedVariablesPerCharacter: CWThreatMeterSettings

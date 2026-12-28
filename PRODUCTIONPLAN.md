@@ -89,5 +89,10 @@ Version: 0.3.3-dev
 - [x] Mock tests cover readable/opaque title switching and restoration, selectors, 10/11+ row behavior in both modes, screen-edge fallback, secret geometry, compact row height, scroll and shrink, target bar exact anchor/percentage and missing numeric state.
 - [ ] Live verification: title alignment, full names/width, mode button discoverability, ten-row growth beyond native body, no clipping/overlap with another native meter, scrollbar only when needed, portrait bar alignment on both mirrored layouts and nameplates off, menu regression.
 
+## M4.6 — v0.3.4-dev portrait alignment
+- [x] Owner screenshot shows horizontal overhang. Anchor to the native health container's actual width/center, with name-strip vertical gap and matched effective scale.
+- [x] Mock tests cover equal/different UI scales, no geometry reads in combat, secret geometry retention and fallback when health container is absent. Three suites pass; no changes to native UI or threat logic.
+- [ ] Owner retest: left/right edges and vertical gap on the default target display, at changed UI scale and with nameplates off. Verify previous menu and ten-row acceptance gates before stable release.
+
 ## M5 — release readiness
 No more planned feature integrations. Verify and polish the live client, choose license and obtain owner approval before merging/publishing a stable release.

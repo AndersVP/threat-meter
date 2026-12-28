@@ -16,6 +16,9 @@ local function Region(parent)
     function region:SetSize(width, height) self.width, self.height = width, height end
     function region:SetWidth(width) self.width = width end
     function region:GetWidth() return self.width end
+    function region:GetEffectiveScale() return self.effectiveScale or 1 end
+    function region:GetTop() return self.top end
+    function region:SetScale(scale) self.scale = scale end
     function region:SetPoint(...) self.point = {...} end
     function region:ClearAllPoints() self.point = nil end
     function region:SetAllPoints() end
@@ -63,8 +66,15 @@ end
 local first, second = Plate("nameplate1"), Plate("nameplate2")
 local nativeTarget = Plate("target")
 local nameStrip = Region(nativeTarget)
-nameStrip:SetSize(126, 14)
-nativeTarget.TargetFrameContent = {TargetFrameContentMain={ReputationColor=nameStrip}}
+nameStrip:SetSize(136, 14)
+nameStrip.top = 200
+nameStrip.effectiveScale = 1.2
+local health = Region(nativeTarget)
+health:SetSize(126, 20)
+health.top = 184
+health.effectiveScale = 1.2
+UIParent.effectiveScale = 0.8
+nativeTarget.TargetFrameContent = {TargetFrameContentMain={ReputationColor=nameStrip, HealthBarsContainer=health}}
 local selected, currentPlate = true, first
 local combat, hostile, dead, player = false, true, false, false
 local value, status, tanking = 40, 0, false
@@ -99,7 +109,9 @@ local controller = addon.CreateTargetBar(api, settings, driver)
 local bar, targetText = frames[1], frames[2]
 local border, background, fill, label = table.unpack(bar.children)
 local unitBorder, unitBackground, unitFill, unitLabel = table.unpack(targetText.children)
-assert(targetText.parent == UIParent and targetText.point[2] == nameStrip and not targetText.mouse)
+assert(targetText.parent == UIParent and targetText.point[2] == health and not targetText.mouse)
+assert(targetText.width == 126 and math.abs(targetText.scale - 1.5) < 0.0001)
+assert(math.abs(targetText.point[5] - 18) < 0.0001, "height from actual name-strip edge")
 local function Tick(delta)
     local update = driver.scripts.OnUpdate
     if update then update(driver, delta or 0.25) end
@@ -108,7 +120,14 @@ end
 controller:Sync(true)
 assert(not bar.shown and not targetText.shown and not driver.scripts.OnUpdate and detailCalls == 0 and plateCalls == 0)
 combat = true
+-- Geometry must not be read at all when the client enters combat.
+local oldGetTop, oldGetWidth = health.GetTop, health.GetWidth
+local combatGeometryReads = 0
+health.GetTop = function() combatGeometryReads = combatGeometryReads + 1; return secret end
+health.GetWidth = function() combatGeometryReads = combatGeometryReads + 1; return secret end
 controller:Sync(true)
+assert(combatGeometryReads == 0)
+health.GetTop, health.GetWidth = oldGetTop, oldGetWidth
 assert(bar:IsVisible() and bar.parent == first and not bar.mouse)
 assert(bar.point[1] == "BOTTOM" and bar.point[2] == first and bar.point[3] == "TOP")
 assert(label.text == "40%" and math.abs(fill.width - (104-2)*0.4) < 0.001)
@@ -223,4 +242,25 @@ assert(targetText:IsVisible() and unitLabel.text == "20%" and not bar.shown)
 selected = false
 controller:Sync(true)
 assert(not targetText.shown and not driver.scripts.OnUpdate)
-print("PASS: compact nameplate and target-frame percentage bars, one shared query, independent toggles, warning/state fallback, invalidation and no hidden display queries")
+-- A blocked geometry read retains an already measured anchor.
+combat = false
+health.top = secret
+controller:Sync(true)
+assert(targetText.point[2] == health and targetText.width == 126)
+-- Recalculate on a readable layout/scale change outside combat.
+health.top, nameStrip.top = 180, 195
+health.effectiveScale, nameStrip.effectiveScale = 0.9, 0.9
+health:SetSize(118, 20)
+controller:Sync(true)
+assert(targetText.point[2] == health and targetText.width == 118)
+assert(math.abs(targetText.scale - 1.125) < 0.0001)
+assert(math.abs(targetText.point[5] - 17) < 0.0001)
+-- An unfamiliar or unavailable health container uses the conservative
+-- name-strip fallback instead of performing arithmetic on secret values.
+nativeTarget.TargetFrameContent.TargetFrameContentMain.HealthBarsContainer = nil
+controller:Sync(true)
+assert(targetText.point[2] == nameStrip and targetText.width == 128 and targetText.point[5] == 2)
+nameStrip.width, nameStrip.effectiveScale = secret, secret
+controller:Sync(true)
+assert(targetText.point[2] == nameStrip and targetText.width == 104 and targetText.scale == 1)
+print("PASS: compact target bars, exact health alignment at different scales, guarded geometry and fallback, shared query, independent toggles and state handling")
