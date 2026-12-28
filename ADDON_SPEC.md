@@ -77,6 +77,12 @@ Show live, target-specific threat for the local player, group members and access
 - Replace the target-frame text with a noninteractive, bronze-edged, thin percentage bar above the verified native name/reputation strip, with guarded readable width and fallback to the whole TargetFrame anchor. Prepare anchors outside combat; share the same personal snapshot with the nameplate indicator; preserve both preferences. Show readable actual percent even if holding aggro, red for confirmed aggro, state/dash when no number is available. Use no fake 100% and no native unit-frame writes. Verify mirrored layout, screen-scale appearance and potential overlap with native numerical threat indicator in-game.
 - Reference: https://github.com/Gethe/wow-ui-source/blob/forever/Interface/AddOns/Blizzard_DamageMeter/DamageMeterSessionWindow.xml (native header/container), https://github.com/Gethe/wow-ui-source/blob/forever/Interface/AddOns/Blizzard_UnitFrame/Mainline/TargetFrame.xml (native name strip and target frame).
 
+## v0.3.4 — target-frame bar alignment
+- Owner screenshot shows the percentage bar extending past the target's name area. Match the verified native HealthBarsContainer width and horizontal center rather than the padded ReputationColor texture. Retain the gap above ReputationColor by translating only readable top coordinates between effective scales; match the native health-container scale relative to UIParent.
+- Prepare the addon frame outside combat only. Keep the last valid alignment when geometry is temporarily unavailable on the same health container. If the known layout cannot be measured, use a conservative centered inset name strip or original whole-frame fallback; never calculate with secret values or modify native frames.
+- All existing presentation, data, settings and nameplate behavior remain unchanged. Live visual confirmation is required.
+- Verified native layout reference: https://github.com/Gethe/wow-ui-source/blob/forever/Interface/AddOns/Blizzard_UnitFrame/Mainline/TargetFrame.xml.
+
 ## Technical evidence (2026-12-27)
 - https://warcraft.wiki.gg/wiki/API:UnitDetailedThreatSituation — available on Forever 1.60.1; explains current aggro holder and scaled/raw threat. Secret when the client restricts unit threat values.
 - https://wowlua.dev/api/global/UnitDetailedThreatSituation — Forever client documentation confirms signature and restriction.

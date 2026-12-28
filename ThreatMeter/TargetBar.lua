@@ -87,44 +87,95 @@ local function UpdateBar(bar, fill, label, width, text, color, fraction)
     bar:Show()
 end
 
--- Only read a verified existing child reference, never change the unit
--- frame or its children. The reputation/name strip follows mirrored layouts.
-local function NameStrip(api, native)
+-- Read existing target-frame layout only. The reputation texture includes
+-- extra horizontal padding; the health container is the visible bar span.
+local function TargetRegions(api, native)
     local content = native.TargetFrameContent
     if not Accessible(api, content) then return nil end
     local main = content.TargetFrameContentMain
     if not Accessible(api, main) then return nil end
-    local strip = main.ReputationColor
-    if Accessible(api, strip) then return strip end
+    local strip, health = main.ReputationColor, main.HealthBarsContainer
+    if not Accessible(api, strip) then return nil end
+    if not Accessible(api, health) then health = nil end
+    return strip, health
+end
+
+local function RegionWidth(api, region)
+    local width = RegionCall(api, region, "GetWidth")
+    if addon.IsNumber(api, width) and width >= 72 and width <= 200 then return width end
+end
+
+local function RegionScale(api, region)
+    local scale = RegionCall(api, region, "GetEffectiveScale")
+    if addon.IsNumber(api, scale) and scale > 0 then return scale end
+end
+
+local function TargetLayout(api, native)
+    local strip, health = TargetRegions(api, native)
+    local parentScale = RegionScale(api, UIParent)
+    local stripScale = RegionScale(api, strip)
+    local healthScale = RegionScale(api, health)
+    local healthWidth = RegionWidth(api, health)
+
+    -- Match the real health-bar width and center, but keep the bottom
+    -- just above the name strip. Convert coordinates to the health
+    -- container's units so independent UI scales do not introduce drift.
+    if strip and health and parentScale and stripScale and healthScale and healthWidth then
+        local stripTop = RegionCall(api, strip, "GetTop")
+        local healthTop = RegionCall(api, health, "GetTop")
+        if addon.IsNumber(api, stripTop) and addon.IsNumber(api, healthTop) then
+            local offset = stripTop * stripScale / healthScale - healthTop + 2
+            if offset >= 0 and offset <= 80 then
+                return health, healthWidth, offset, healthScale / parentScale, true
+            end
+        end
+    end
+
+    -- If layout data is withheld or the client layout differs, use a
+    -- conservative centered strip anchor rather than guessing geometry.
+    local anchor = strip or native
+    local anchorScale = RegionScale(api, anchor)
+    local width = RegionWidth(api, strip)
+    if width then width = width - 8 else width = BAR_WIDTH end
+    local scale = parentScale and anchorScale and anchorScale / parentScale or 1
+    return anchor, width, 2, scale, false
 end
 
 function addon.CreateTargetBar(api, settings, driver)
     local frame, fill, label = CreateBar(BAR_WIDTH, BAR_HEIGHT)
     local targetBar, unitFill, unitLabel = CreateBar(BAR_WIDTH, 12)
     local targetWidth = BAR_WIDTH
-    local anchoredTarget, targetAnchor
+    local anchoredTarget, targetAnchor, targetOffset, targetScale, exactLayout
     local function PrepareTargetFrame()
-        if SafeCall(api, "InCombatLockdown") == true then return end
+        if SafeCall(api, "InCombatLockdown") ~= false then return end
         local native = SafeCall(api, "GetTargetFrame")
         if not Accessible(api, native) then return end
-        local anchor = NameStrip(api, native) or native
-        local width = BAR_WIDTH
-        if anchor ~= native then
-            local measured = RegionCall(api, anchor, "GetWidth")
-            if addon.IsNumber(api, measured) and measured >= 72 and measured <= 200 then width = measured end
+        local anchor, width, offset, scale, exact = TargetLayout(api, native)
+        -- Temporarily unavailable geometry must not undo an already
+        -- measured alignment on the same accessible health container.
+        if not exact and exactLayout and native == anchoredTarget then
+            local _, health = TargetRegions(api, native)
+            if health == targetAnchor then return end
         end
-        if native == anchoredTarget and anchor == targetAnchor and width == targetWidth then return end
+        if native == anchoredTarget and anchor == targetAnchor and width == targetWidth
+            and offset == targetOffset and scale == targetScale and exact == exactLayout then return end
         local ok = pcall(function()
             targetBar:ClearAllPoints()
+            targetBar:SetScale(scale)
             targetBar:SetSize(width, 12)
-            targetBar:SetPoint("BOTTOM", anchor, "TOP", 0, 2)
+            targetBar:SetPoint("BOTTOM", anchor, "TOP", 0, offset)
             local strata = RegionCall(api, native, "GetFrameStrata")
             if addon.Readable(api, strata, "string") then targetBar:SetFrameStrata(strata) end
             local level = RegionCall(api, native, "GetFrameLevel")
             if addon.IsNumber(api, level) then targetBar:SetFrameLevel(level + 5) end
         end)
-        if ok then anchoredTarget, targetAnchor, targetWidth = native, anchor, width
-        else anchoredTarget, targetAnchor = nil, nil; targetBar:Hide() end
+        if ok then
+            anchoredTarget, targetAnchor, targetWidth = native, anchor, width
+            targetOffset, targetScale, exactLayout = offset, scale, exact
+        else
+            anchoredTarget, targetAnchor, exactLayout = nil, nil, nil
+            targetBar:Hide()
+        end
     end
 
     local controller = {}
