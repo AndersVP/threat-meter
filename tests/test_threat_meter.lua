@@ -379,6 +379,11 @@ C_NamePlate = {GetNamePlates = api.GetNamePlates, GetNamePlateForUnit = function
     return targetPlate
 end}
 local combat = false
+local clock, overallThreat
+GetTime = function() return clock end
+UnitThreatSituation = function(unit, enemy)
+    if unit == "player" and enemy == nil then return overallThreat end
+end
 UnitAffectingCombat = function() return combat end
 InCombatLockdown = function() return combat end
 SlashCmdList = {}
@@ -438,6 +443,7 @@ setters.CWThreatMeter_ShowPets(false)
 assert(not getters.CWThreatMeter_ShowPets())
 setters.CWThreatMeter_ShowPets(true)
 assert(controls.CWThreatMeter_TargetFrameThreat == "checkbox" and getters.CWThreatMeter_TargetFrameThreat())
+assert(controls.CWThreatMeter_PlayerFrameThreat == "checkbox" and getters.CWThreatMeter_PlayerFrameThreat())
 local function SelectorFor(nativeWindow, view)
     local mode = 0
     for _, item in ipairs(frames) do
@@ -475,7 +481,7 @@ assert(CWThreatMeterSettings.viewMode == addon.View.Single and native.typeName.t
 combat = false
 Fire("PLAYER_REGEN_ENABLED")
 ClickSelector(native, addon.View.Multi)
-assert(CWThreatMeterSettings.viewMode == addon.View.Multi and native.typeName.text == "Threat Multi")
+assert(CWThreatMeterSettings.viewMode == addon.View.Multi and native.typeName.text == "Threat Watch")
 ClickSelector(native, addon.View.Multi)
 assert(not window:IsShown() and native.typeName.text == "Healing Done")
 ClickSelector(native)
@@ -652,7 +658,7 @@ multiThreats.nameplate1 = {player={true,3,100,100,1000}}
 multiThreats.nameplate2 = {player={false,1,90,100,900}}
 command("multi")
 assert(CWThreatMeterSettings.viewMode == addon.View.Multi and window.parent == native.container
-    and native.typeName.text == "Threat Multi")
+    and native.typeName.text == "Threat Watch")
 assert(window.height == 200 and CountVisibleRows() == 2, "compact overview uses existing native bounds")
 local function VisibleRegion(predicate)
     for _, region in ipairs(regions) do
@@ -779,4 +785,53 @@ assert(not window:IsShown() and native.typeName.text == "Healing Done" and menuM
 combat = false
 Fire("PLAYER_REGEN_ENABLED")
 assert(menuMutations == 0)
-print("PASS: title/compact layout, direct selectors, ten-row auto-expansion for group and multi, screen edge, 40-player raid, native lifecycle, inspection, restricted data and independent target indicators")
+-- End-to-end healer case: Watch + portrait, while the actual target
+-- stays friendly and enemy nameplates are disabled. The two consumers
+-- share the same half-second scan, including the native overall status.
+PlayerFrame = MakeRegion("PlayerFrame", UIParent)
+PlayerFrame.IsForbidden = function() return false end
+PlayerName = MakeRegion("FontString", PlayerFrame)
+PlayerName:SetSize(96, 12); PlayerName.top = 550
+local personalHealth = MakeRegion("Health", PlayerFrame)
+personalHealth:SetSize(124, 20); personalHealth.top = 537
+PlayerFrame.PlayerFrameContent = {PlayerFrameContentMain={HealthBarsContainer=personalHealth}}
+units.target, units.targettarget = units.player, nil
+units.raid2target = {name="Tank's enemy",guid="healer-mob",hostile=true}
+multiThreats.raid2target = {player={false,1,96,124,secret}}
+plateTokens = {}
+clock, overallThreat = 10, 1
+Fire("PLAYER_ENTERING_WORLD")
+command("watch")
+assert(native.typeName.text == "Threat Watch" and CWThreatMeterSettings.overviewRole == addon.OverviewRole.Personal)
+combat = true
+clock = 11
+local queriesBeforeCombat = threatQueries
+Fire("PLAYER_REGEN_DISABLED")
+assert(VisibleRegion(function(item) return item.kind == "FontString" and type(item.text) == "string" and item.text:find("Threat 96%%") ~= nil end),
+    "personal bar shows the highest readable threat with friendly target")
+assert(VisibleRegion(function(item) return item.kind == "FontString" and item.text == "96% !!" end))
+assert(threatQueries - queriesBeforeCombat == 1, "both visible consumers use one per-enemy scan")
+local shared = threatQueries
+clock = 11.25
+eventFrame.scripts.OnUpdate(eventFrame, 0.25)
+window.scripts.OnUpdate(window, 0.6)
+assert(shared == threatQueries, "cached scan shared by both displays")
+clock, overallThreat = 11.5, 3
+eventFrame.scripts.OnUpdate(eventFrame, 0.25)
+window.scripts.OnUpdate(window, 0.6)
+assert(VisibleRegion(function(item) return item.kind == "FontString" and item.text == "Threat AGGRO" end))
+assert(VisibleRegion(function(item) return item.kind == "FontString" and item.text == "AGGRO · enemy unknown" end))
+assert(units.target == units.player, "watch never changes selection")
+assert(threatQueries == shared + 1, "next shared scan refreshed once")
+command("hide")
+assert(VisibleRegion(function(item) return item.kind == "FontString" and item.text == "Threat AGGRO" end),
+    "personal bar remains independent of meter")
+command("playerframe")
+assert(not getters.CWThreatMeter_PlayerFrameThreat() and not eventFrame.scripts.OnUpdate)
+assert(not VisibleRegion(function(item) return item.kind == "FontString" and item.text == "Threat AGGRO" end))
+command("playerframe")
+assert(eventFrame.scripts.OnUpdate)
+combat = false
+Fire("PLAYER_REGEN_ENABLED")
+assert(not eventFrame.scripts.OnUpdate and menuMutations == 0)
+print("PASS: Threat Watch title/compact layout, ten-row auto-expansion, 40-player raid, native lifecycle, restriction handling, personal portrait and shared no-target scan")

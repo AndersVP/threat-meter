@@ -263,4 +263,52 @@ assert(targetText.point[2] == nameStrip and targetText.width == 128 and targetTe
 nameStrip.width, nameStrip.effectiveScale = secret, secret
 controller:Sync(true)
 assert(targetText.point[2] == nameStrip and targetText.width == 104 and targetText.scale == 1)
-print("PASS: compact target bars, exact health alignment at different scales, guarded geometry and fallback, shared query, independent toggles and state handling")
+-- Separate controller with the optional personal bar: no hostile target
+-- or visible nameplate is needed. It consumes only the shared snapshot.
+local nativePlayer = Plate("player")
+local playerName, playerHealth = Region(nativePlayer), Region(nativePlayer)
+playerName:SetSize(96, 12); playerHealth:SetSize(124, 20)
+playerName.top, playerHealth.top = 200, 187
+nativePlayer.PlayerFrameContent = {PlayerFrameContentMain={HealthBarsContainer=playerHealth}}
+api.GetPlayerFrame = function() return nativePlayer end
+api.GetPlayerName = function() return playerName end
+local personalCalls = 0
+local summary = {display="94%",level="warning",barFraction=0.94,partial=true}
+local personalController = addon.CreateTargetBar(api, settings, driver, function()
+    personalCalls = personalCalls + 1
+    return {personal=summary}
+end)
+local playerBar = frames[#frames]
+local _, _, playerFill, playerLabel = table.unpack(playerBar.children)
+assert(playerBar.point[2] == playerHealth and playerBar.width == 124 and playerBar.point[5] == 15)
+assert(not playerBar.mouse and not playerBar.shown)
+assert(not addon.NormalizeSettings({playerFrameThreat=false}).playerFrameThreat)
+settings.targetThreatBar, settings.targetFrameThreat = false, false
+selected, hostile, combat = true, false, true
+before = detailCalls
+personalController:Sync(true)
+assert(playerBar:IsVisible() and playerLabel.text == "Threat 94%*" and math.abs(playerFill.width - 122*0.94) < 0.001)
+assert(personalCalls == 1 and detailCalls == before and not nativePlayer.scale, "independent personal bar, no target query or native writes")
+summary = {display="AGGRO",level="danger",barFraction=1}
+Tick()
+assert(playerLabel.text == "Threat AGGRO" and playerFill.shown)
+summary = {display="HIGH",level="warning"}
+Tick()
+assert(playerLabel.text == "Threat HIGH" and not playerFill.shown)
+nativePlayer:Hide()
+local beforePersonal = personalCalls
+Tick()
+assert(not playerBar.shown and personalCalls == beforePersonal, "hidden personal display does not scan")
+nativePlayer:Show()
+Tick()
+assert(playerBar:IsVisible())
+settings.playerFrameThreat = false
+personalController:Sync(true)
+assert(not playerBar.shown and not driver.scripts.OnUpdate)
+settings.playerFrameThreat = true
+personalController:Sync(true)
+assert(playerBar:IsVisible())
+combat = false
+personalController:Sync(true)
+assert(not playerBar.shown and not driver.scripts.OnUpdate)
+print("PASS: compact target and personal bars, alignment at different scales, no hostile selection, guarded geometry and fallback, independent toggles and combat lifecycle")

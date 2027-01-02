@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.5-dev
+- Rename Multi to Threat Watch; retain the compact in-place body, marker icons, inspection, ten-row viewport and native-menu isolation. Personal healer/DPS mode emphasizes danger and state-only warnings with green/orange/red fills; no repeated holder column. Existing optional tank-control priority and legacy multi command retained.
+- Read native overall personal threat state without targeting an enemy. Display AGGRO/HIGH with unconfirmed source instead of assigning it to an arbitrary enemy or inventing a percentage.
+- Add a combat-only personal threat bar above your own player frame, enabled by default; toggle in AddOns settings or /threatmeter playerframe. Show highest readable pull percentage or state-only warning; asterisk marks known partial coverage. Share a bounded half-second Watch scan and invalidate on relevant events. Existing selected-target indicators remain unchanged.
+- All three mocked suites pass, including friendly/no-target and nameplate-off discovery, unidentified threat, shared scanning, scaling and lifecycle. Live healer dungeon/raid acceptance and alignment remain pending.
+
 ## 0.3.4-dev
 - Correct target-frame threat-bar overhang: align to the visible health-bar container, not the padded name texture; keep the two-unit gap above the name strip and match the native scale.
 - Read layout only outside combat, retain the last valid alignment when withheld, and fall back safely on unsupported layouts. Nameplate bar, threat data, meter modes and preferences are unchanged.

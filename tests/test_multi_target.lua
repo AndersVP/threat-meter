@@ -23,7 +23,7 @@ units.target, units.focus, units.party1target = units.nameplate1, units.nameplat
 units.nameplate1target, units.nameplate2target, units.nameplate3target, units.targettarget = units.party1, units.player, units.party1, units.party1
 local nameplates = {"nameplate1","nameplate2","nameplate3","nameplate4","nameplate5","nameplate6","nameplate7","nameplate1",secret,"party1"}
 local queries, aliasChecks, stateQueries = 0, 0, 0
-local fallbackStatus = secret
+local fallbackStatus, overallStatus = secret, nil
 local values = {
     nameplate1 = {player={false,1,94,122,secret}, nameplate1target={true,3,100,100,1000}},
     nameplate2 = {player={true,2,100,100,1000}},
@@ -49,6 +49,7 @@ local api = {
     GetRaidTargetIndex = function(token) return units[token] and units[token].marker end,
     UnitThreatSituation = function(unit, enemy)
         stateQueries = stateQueries + 1
+        if unit == "player" and enemy == nil then return overallStatus end
         if unit == "player" and enemy == "nameplate3" then return fallbackStatus end
     end,
     UnitAffectingCombat = function(token) return units[token] and units[token].combat == true end,
@@ -90,8 +91,8 @@ assert(queries <= #candidates * 2, "overview queries at most player and one veri
 -- available. It must not be presented as a numeric bar or percentage.
 fallbackStatus = 1
 local stateOnly = addon.BuildOverview(api, settings, roster, candidates, ambiguous, limited)
-assert(stateOnly.rows[3].display == "HIGH" and not stateOnly.rows[3].barFraction)
-assert(stateOnly.rows[3].pullPercent == nil and stateOnly.rows[3].level == "warning")
+assert(stateOnly.rows[2].display == "HIGH" and not stateOnly.rows[2].barFraction)
+assert(stateOnly.rows[2].pullPercent == nil and stateOnly.rows[2].level == "warning")
 fallbackStatus = 0
 stateOnly = addon.BuildOverview(api, settings, roster, candidates, ambiguous, limited)
 assert(stateOnly.rows[3].display == "LOW" and stateOnly.rows[3].pullPercent == nil)
@@ -103,6 +104,48 @@ settings.overviewRole = addon.OverviewRole.Tank
 overview = addon.BuildOverview(api, settings, roster, candidates, ambiguous, limited)
 assert(overview.rows[1].display == "NOT YOURS" and overview.rows[2].display == "AT RISK")
 assert(overview.rows[3].display == "NO DATA", "restricted tank state stays unknown")
+
+-- Healer keeps a friendly selection, including with nameplates off.
+-- The tank's target is an accessible alias; no target action is needed.
+settings.overviewRole = addon.OverviewRole.Personal
+local oldPlates, oldTarget, oldFocus, oldTargetTarget = nameplates, units.target, units.focus, units.targettarget
+nameplates, units.target, units.focus, units.targettarget = {}, units.party1, nil, units.party1target
+values.targettarget = {player={false,1,92,115,secret}}
+overallStatus = 1
+local healer = addon.BuildOverview(api, settings)
+assert(#healer.rows == 1 and healer.rows[1].pullPercent == 92 and healer.personal.display == "92%")
+assert(healer.personal.level == "warning" and healer.personal.barFraction == 0.92)
+assert(units.target == units.party1, "friendly target remains selected")
+-- The aggregate status knows about a threatening NPC not exposed by our
+-- accessible tokens, without guessing a name or percentage.
+overallStatus = 3
+local unknown = addon.BuildOverview(api, settings)
+assert(unknown.personal.display == "AGGRO" and unknown.personal.unidentifiedAggro)
+assert(unknown.rows[1].display == "92% !", "overall aggro must not be attributed to an arbitrary row")
+units.party1target, units.targettarget = nil, nil
+unknown = addon.BuildOverview(api, settings)
+assert(#unknown.rows == 0 and unknown.personal.display == "AGGRO" and unknown.personal.unidentifiedAggro)
+overallStatus = 1
+unknown = addon.BuildOverview(api, settings)
+assert(unknown.personal.display == "HIGH" and unknown.personal.unidentifiedHigh and not unknown.personal.barFraction)
+overallStatus = secret
+unknown = addon.BuildOverview(api, settings)
+assert(unknown.personal.display == "—" and unknown.personal.partial and not unknown.personal.barFraction)
+overallStatus = nil
+unknown = addon.BuildOverview(api, settings)
+assert(unknown.personal.display == "—", "no data is not zero percent")
+nameplates, units.target, units.focus, units.targettarget = oldPlates, oldTarget, oldFocus, oldTargetTarget
+units.party1target = units.nameplate2
+values.targettarget = nil
+-- Independently test numerical maximum, full red confirmed aggro, and
+-- state-only risk. No average or made-up estimate can fill the bar.
+local summary = addon.PersonalThreatSummary({{pullPercent=34,status=0},{pullPercent=96,status=1}}, 1, true, false, settings)
+assert(summary.display == "96%" and summary.level == "danger" and summary.barFraction == 0.96)
+summary = addon.PersonalThreatSummary({{pullPercent=34,status=0},{status=1}}, 1, true, true, settings)
+assert(summary.display == "HIGH" and not summary.barFraction)
+summary = addon.PersonalThreatSummary({{isTanking=true}}, nil, false, true, settings)
+assert(summary.display == "AGGRO" and not summary.unidentifiedAggro)
+settings.overviewRole = addon.OverviewRole.Tank
 
 -- GUID selection survives a token move but cannot silently follow reused
 -- slots. A restricted-GUID selection is lease-limited to its nameplate.
@@ -146,4 +189,4 @@ end
 local seenCount=0
 for _ in pairs(seen) do seenCount=seenCount+1 end
 assert(seenCount == 40, "all admitted entries reachable")
-print("PASS: multi-target discovery, restricted identity, duplicate names, aggro confirmation, sorting, inspection, cap and scroll")
+print("PASS: Threat Watch discovery, healer friendly/no-nameplates, overall unidentified aggro, readable maximum, guarded fallback, sorting, inspection, cap and scroll")

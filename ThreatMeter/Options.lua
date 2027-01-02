@@ -7,6 +7,7 @@ local settingIDs = {
     showPets = "CWThreatMeter_ShowPets",
     targetThreatBar = "CWThreatMeter_TargetThreatBar",
     targetFrameThreat = "CWThreatMeter_TargetFrameThreat",
+    playerFrameThreat = "CWThreatMeter_PlayerFrameThreat",
     sourceMode = "CWThreatMeter_SourceMode",
     warningAt = "CWThreatMeter_WarningAt",
     dangerAt = "CWThreatMeter_DangerAt",
@@ -41,12 +42,14 @@ function addon.RegisterSettings(api, saved, onChanged)
         end)
         api.CreateCheckbox(newCategory, setting, tooltip)
     end
-    AddCheckbox("enabled", "Enable threat view", true, "Allow Threat in an existing native damage meter. Select Threat or Multi above the meter; click the active mode again to return.")
+    AddCheckbox("enabled", "Enable threat view", true, "Allow Threat in an existing native damage meter. Select Threat or Watch above the meter; click the active mode again to return.")
     AddCheckbox("combatOnly", "Only show during combat", false, "Temporarily return to the native category outside combat.")
     AddCheckbox("targetThreatBar", "Target nameplate threat bar", true,
         "Show your own threat above the selected hostile creature during combat. Works independently of the native meter view. Enemy nameplates must be visible.")
     AddCheckbox("targetFrameThreat", "Target frame threat bar", true,
         "Show your own threat above the primary target unit frame during combat, including when enemy nameplates are off.")
+    AddCheckbox("playerFrameThreat", "Personal threat bar", true,
+        "Show your highest readable personal threat above your own unit frame during combat, even while healing a friendly target. AGGRO/HIGH may be state-only; * marks partial numerical coverage.")
     AddCheckbox("showPets", "Show pets", true, "Include pets in the ranking. A confirmed pet aggro holder can still appear in the header.")
 
     -- The modern Forever settings API supports dropdowns and sliders. If
@@ -64,7 +67,7 @@ function addon.RegisterSettings(api, saved, onChanged)
             choices:Add(addon.Source.Tank, "Assigned tank", "A readable assigned tank's enemy; focus an assigned tank if multiple tanks are present.")
             return choices:GetData()
         end, "Choose which enemy the single-target meter monitors. Does not change your actual target or focus.")
-        local role = Proxy("overviewRole", api.VarType.Number, "Multi-target priority", addon.OverviewRole.Personal,
+        local role = Proxy("overviewRole", api.VarType.Number, "Threat Watch priority", addon.OverviewRole.Personal,
             function(value)
                 if value == addon.OverviewRole.Personal or value == addon.OverviewRole.Tank then
                     saved.overviewRole = value
@@ -75,7 +78,7 @@ function addon.RegisterSettings(api, saved, onChanged)
             choices:Add(addon.OverviewRole.Personal, "Healer / DPS", "Prioritize enemies attacking you or near your own pull threshold.")
             choices:Add(addon.OverviewRole.Tank, "Tank control", "Prioritize enemies not controlled by you, then insecure tanking.")
             return choices:GetData()
-        end, "Changes multi-target ordering only. An enemy controlled by another tank may be intentional.")
+        end, "Changes Threat Watch ordering only, not the personal bar. An enemy controlled by another tank may be intentional.")
     end
 
     if api.VarType.Number and type(api.CreateSliderOptions) == "function" and type(api.CreateSlider) == "function" then

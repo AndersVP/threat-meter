@@ -1,5 +1,5 @@
--- Two original, noninteractive displays for the actual selected hostile NPC.
--- A single readable threat snapshot drives both; native unit frames are never changed.
+-- Original, noninteractive selected-enemy indicators and personal Threat Watch.
+-- Only addon widgets are changed; native unit frames are never modified.
 local addonName, addon = ...
 local BAR_WIDTH, BAR_HEIGHT, BAR_OFFSET = 104, 11, 3
 local REFRESH_SECONDS = 0.25
@@ -16,7 +16,7 @@ function addon.TargetBarPresentation(state, settings)
     return "NO DATA", "unavailable", nil
 end
 
-local function CanTrack(api, settings)
+local function CanTrackTarget(api, settings)
     return (settings.targetThreatBar == true or settings.targetFrameThreat == true)
         and SafeCall(api, "UnitAffectingCombat", "player") == true
         and addon.IsEnemyNPC(api, "target")
@@ -110,8 +110,20 @@ local function RegionScale(api, region)
     if addon.IsNumber(api, scale) and scale > 0 then return scale end
 end
 
-local function TargetLayout(api, native)
-    local strip, health = TargetRegions(api, native)
+local function PlayerRegions(api, native)
+    local content = native.PlayerFrameContent
+    if not Accessible(api, content) then return nil end
+    local main = content.PlayerFrameContentMain
+    if not Accessible(api, main) then return nil end
+    -- PlayerName is a named FontString in the verified Forever XML.
+    local name = SafeCall(api, "GetPlayerName")
+    local health = main.HealthBarsContainer
+    if not Accessible(api, name) then name = nil end
+    if not Accessible(api, health) then health = nil end
+    return name, health
+end
+
+local function BarLayout(api, native, strip, health, inset)
     local parentScale = RegionScale(api, UIParent)
     local stripScale = RegionScale(api, strip)
     local healthScale = RegionScale(api, health)
@@ -136,21 +148,23 @@ local function TargetLayout(api, native)
     local anchor = strip or native
     local anchorScale = RegionScale(api, anchor)
     local width = RegionWidth(api, strip)
-    if width then width = width - 8 else width = BAR_WIDTH end
+    if width then width = width - inset else width = BAR_WIDTH end
     local scale = parentScale and anchorScale and anchorScale / parentScale or 1
     return anchor, width, 2, scale, false
 end
 
-function addon.CreateTargetBar(api, settings, driver)
+function addon.CreateTargetBar(api, settings, driver, getWatch)
     local frame, fill, label = CreateBar(BAR_WIDTH, BAR_HEIGHT)
     local targetBar, unitFill, unitLabel = CreateBar(BAR_WIDTH, 12)
+    local playerBar, playerFill, playerLabel = CreateBar(BAR_WIDTH, 12)
     local targetWidth = BAR_WIDTH
     local anchoredTarget, targetAnchor, targetOffset, targetScale, exactLayout
     local function PrepareTargetFrame()
         if SafeCall(api, "InCombatLockdown") ~= false then return end
         local native = SafeCall(api, "GetTargetFrame")
         if not Accessible(api, native) then return end
-        local anchor, width, offset, scale, exact = TargetLayout(api, native)
+        local strip, health = TargetRegions(api, native)
+        local anchor, width, offset, scale, exact = BarLayout(api, native, strip, health, 8)
         -- Temporarily unavailable geometry must not undo an already
         -- measured alignment on the same accessible health container.
         if not exact and exactLayout and native == anchoredTarget then
@@ -178,6 +192,61 @@ function addon.CreateTargetBar(api, settings, driver)
         end
     end
 
+    local playerNative, playerAnchor, playerWidth, playerOffset, playerScale, playerExact
+    local function PreparePlayerFrame()
+        if not settings.playerFrameThreat or SafeCall(api, "InCombatLockdown") ~= false then return end
+        local native = SafeCall(api, "GetPlayerFrame")
+        if not Accessible(api, native) then return end
+        local name, health = PlayerRegions(api, native)
+        local anchor, width, offset, scale, exact = BarLayout(api, native, name, health, 0)
+        if not exact and playerExact and native == playerNative and health == playerAnchor then return end
+        if native == playerNative and anchor == playerAnchor and width == playerWidth
+            and offset == playerOffset and scale == playerScale and exact == playerExact then return end
+        local ok = pcall(function()
+            playerBar:ClearAllPoints()
+            playerBar:SetScale(scale)
+            playerBar:SetSize(width, 12)
+            playerBar:SetPoint("BOTTOM", anchor, "TOP", 0, offset)
+            local strata = RegionCall(api, native, "GetFrameStrata")
+            if addon.Readable(api, strata, "string") then playerBar:SetFrameStrata(strata) end
+            local level = RegionCall(api, native, "GetFrameLevel")
+            if addon.IsNumber(api, level) then playerBar:SetFrameLevel(level + 5) end
+        end)
+        if ok then
+            playerNative, playerAnchor, playerWidth = native, anchor, width
+            playerOffset, playerScale, playerExact = offset, scale, exact
+        else
+            playerNative, playerAnchor, playerExact = nil, nil, nil
+            playerBar:Hide()
+        end
+    end
+
+    local function CanTrackPlayer()
+        return settings.playerFrameThreat == true and type(getWatch) == "function"
+            and SafeCall(api, "UnitAffectingCombat", "player") == true
+            and playerNative ~= nil and playerAnchor ~= nil
+    end
+
+    local function RefreshPlayer()
+        if not CanTrackPlayer() or SafeCall(api, "GetPlayerFrame") ~= playerNative
+            or RegionCall(api, playerNative, "IsVisible") ~= true then
+            playerBar:Hide()
+            return
+        end
+        local ok, snapshot = pcall(getWatch)
+        local summary = ok and snapshot and snapshot.personal or {display = "—", level = "unavailable"}
+        local text = "Threat " .. summary.display
+        -- Asterisk means the number is the highest readable one, not a
+        -- promise that every enemy is covered. State-only alerts are words.
+        if summary.barFraction and summary.display ~= "AGGRO" and summary.partial then text = text .. "*" end
+        if summary.level == "danger" then playerLabel:SetTextColor(1, 0.65, 0.60)
+        elseif summary.level == "warning" then playerLabel:SetTextColor(1, 0.78, 0.40)
+        elseif summary.level == "unavailable" then playerLabel:SetTextColor(0.75, 0.75, 0.75)
+        else playerLabel:SetTextColor(1, 0.94, 0.8) end
+        UpdateBar(playerBar, playerFill, playerLabel, playerWidth, text,
+            colors[summary.level] or colors.unavailable, summary.barFraction)
+    end
+
     local controller = {}
     local attachedPlate, attachedToken, failedPlate
     local elapsed = 0
@@ -195,6 +264,7 @@ function addon.CreateTargetBar(api, settings, driver)
     local function Stop()
         HidePlate()
         targetBar:Hide()
+        playerBar:Hide()
         if ticking then driver:SetScript("OnUpdate", nil) end
         ticking, elapsed, failedPlate = false, 0, nil
     end
@@ -228,7 +298,9 @@ function addon.CreateTargetBar(api, settings, driver)
     end
 
     local function Refresh()
-        if not CanTrack(api, settings) then Stop(); return end
+        if not CanTrackTarget(api, settings) and not CanTrackPlayer() then Stop(); return end
+        RefreshPlayer()
+        if not CanTrackTarget(api, settings) then HidePlate(); targetBar:Hide(); return end
         local plate = settings.targetThreatBar and addon.GetTargetNameplate(api) or nil
         local plateVisible = AttachPlate(plate)
         local unitVisible = settings.targetFrameThreat and anchoredTarget and targetAnchor
@@ -263,7 +335,8 @@ function addon.CreateTargetBar(api, settings, driver)
 
     function controller:Sync(refreshNow)
         PrepareTargetFrame()
-        if not CanTrack(api, settings) then Stop(); return end
+        PreparePlayerFrame()
+        if not CanTrackTarget(api, settings) and not CanTrackPlayer() then Stop(); return end
         if not ticking then
             ticking, elapsed = true, 0
             driver:SetScript("OnUpdate", Tick)
@@ -288,5 +361,6 @@ function addon.CreateTargetBar(api, settings, driver)
     end
 
     PrepareTargetFrame()
+    PreparePlayerFrame()
     return controller
 end

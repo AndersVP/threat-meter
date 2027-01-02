@@ -124,7 +124,7 @@ function addon.CreateMeterSelectors(onAction, getActiveView, observe)
                 local record = addon.GetNativeMeter(slot, true)
                 if record and observe(record) then
                     local single = CreateModeButton(record, addon.View.Single, "Threat", 1)
-                    local multi = CreateModeButton(record, addon.View.Multi, "Multi", 65)
+                    local multi = CreateModeButton(record, addon.View.Multi, "Watch", 65)
                     if single and multi then
                         item = {record=record, buttons={single, multi}}
                         selectors[slot] = item
