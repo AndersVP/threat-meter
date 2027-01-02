@@ -277,7 +277,7 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
         -- displayed in our compact body context instead.
         local current = ReadNativeTitle()
         if not current or not record or type(record.typeName.SetText) ~= "function" then return false end
-        local wanted = view == addon.View.Multi and "Threat Multi" or "Threat"
+        local wanted = view == addon.View.Multi and "Threat Watch" or "Threat"
         local details = nextSnapshot or snapshot
         if details and not details.multi and (view == addon.View.Single or details.inspected)
             and not details.nativeName and addon.Readable(titleAPI, details.enemyName, "string") then
@@ -306,6 +306,12 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
 
     local function Context(snapshot)
         if snapshot.multi then
+            -- An overall native warning may refer to an enemy we cannot
+            -- identify. Never attribute that warning to an arbitrary row.
+            if snapshot.overviewRole ~= addon.OverviewRole.Tank and snapshot.personal then
+                if snapshot.personal.unidentifiedAggro then return "AGGRO · enemy unknown" end
+                if snapshot.personal.unidentifiedHigh then return "HIGH · enemy unknown" end
+            end
             if snapshot.notice then return snapshot.notice end
             if snapshot.overviewRole == addon.OverviewRole.Tank then return "Tank control" end
             return nil
@@ -324,8 +330,8 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
     local function EmptyText(snapshot, capacity)
         if capacity == 0 and #snapshot.rows > 0 then return "Not enough space" end
         if snapshot.multi then
-            if (snapshot.partialCount or 0) > 0 or (snapshot.ambiguous or 0) > 0 then return "No readable enemies" end
-            return "No engaged enemies"
+            -- No accessible token/data is not proof the party is safe.
+            return "No readable engaged enemies"
         end
         if not snapshot.enemyToken then
             if snapshot.sourceLabel == "Focus" then return "Set focus to an enemy or tank" end
@@ -362,7 +368,8 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
         local hasMarker = not snapshot.multi and SetMarkerIcon(enemyMarker, snapshot.marker, snapshot.nativeMarker)
         local opaqueName = not snapshot.multi and snapshot.nativeName
         local hasContext = context or hasMarker or opaqueName or snapshot.inspected
-        local partial = snapshot.multi and ((snapshot.partialCount or 0) > 0 or (snapshot.ambiguous or 0) > 0 or (snapshot.limited or 0) > 0)
+        local partial = snapshot.multi and ((snapshot.partialCount or 0) > 0 or (snapshot.ambiguous or 0) > 0 or (snapshot.limited or 0) > 0
+            or (snapshot.personal and snapshot.personal.partial))
             or not snapshot.multi and ((snapshot.restrictedCount or 0) > 0 or (snapshot.unavailableCount or 0) > 0)
         local height, capacity, startY, hasFooter = addon.ThreatBodyLayout(
             nativeBodyHeight, #snapshot.rows, hasContext, partial, ScreenSpace(self))
@@ -383,11 +390,16 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
         local inset = hasMarker and GAP + 16 or GAP
         contextText:SetPoint("TOPLEFT", inset, -3)
         contextText:SetWidth(math.max(30, width - inset - GAP - (snapshot.inspected and 48 or 0)))
+        contextText:SetTextColor(0.80, 0.74, 0.60)
         if opaqueName then
             SetEnemyName(contextText, snapshot.enemyName, snapshot.nativeName)
             contextText:Show()
         elseif context then
             contextText:SetText(context)
+            local personal = snapshot.multi and snapshot.overviewRole ~= addon.OverviewRole.Tank and snapshot.personal
+            if personal and personal.unidentifiedAggro then contextText:SetTextColor(1, 0.35, 0.30)
+            elseif personal and personal.unidentifiedHigh then contextText:SetTextColor(1, 0.76, 0.33)
+            else contextText:SetTextColor(0.80, 0.74, 0.60) end
             contextText:Show()
         else
             contextText:Hide()
@@ -424,7 +436,7 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
                     local inset = hasMarker and 20 or 5
                     -- One row per enemy. A confirmed non-self holder gets
                     -- a short, muted secondary column only when there is room.
-                    local holderWidth = row.holder and row.holder ~= "You" and row.holder ~= "Name unavailable"
+                    local holderWidth = snapshot.overviewRole == addon.OverviewRole.Tank and row.holder and row.holder ~= "You" and row.holder ~= "Name unavailable"
                         and rowWidth >= 245 and math.min(92, math.floor(rowWidth * 0.24)) or 0
                     view.member:SetWidth(math.max(15, rowWidth - inset - 70 - holderWidth))
                     SetEnemyName(view.member, row.name, row.nativeName)
@@ -443,7 +455,7 @@ function addon.CreateWindow(saved, onBack, onInspect, onFailure)
                     color = level == "danger" and {0.50, 0.15, 0.12, 0.95}
                         or level == "warning" and {0.51, 0.32, 0.12, 0.95}
                         or level == "holding" and {0.16, 0.35, 0.23, 0.95}
-                        or {0.32, 0.27, 0.15, 0.95}
+                        or {0.22, 0.40, 0.27, 0.95}
                 else
                     view.key = nil
                     view.frame:EnableMouse(false)

@@ -164,15 +164,67 @@ function addon.OverviewPresentation(mine, settings)
         end
         return "NO DATA", "unknown", 0, nil
     end
-    if mine.isTanking == true then return "AGGRO", "danger", 4, 1 end
+    if mine.isTanking == true then return "AGGRO", "danger", 5, 1 end
     if percent ~= nil then
         local level = addon.WarningLevel(mine, settings)
         local marker = level == "danger" and " !!" or level == "warning" and " !" or ""
-        return string.format("%.0f%%", percent) .. marker, level, 3, bar
+        return string.format("%.0f%%", percent) .. marker, level, level == "danger" and 4 or 2, bar
     end
-    if mine.status == 1 then return "HIGH", "warning", 2, nil end
+    if mine.status == 1 then return "HIGH", "warning", 3, nil end
     if mine.status == 0 then return "LOW", "normal", 1, nil end
     return "NO DATA", "unknown", 0, nil
+end
+
+-- The optional enemy argument has an important meaning: when omitted,
+-- the native API supplies an overall personal threat *state*. It does not
+-- identify an enemy or supply a percentage. Never convert it to a number.
+function addon.ReadOverallThreat(api)
+    if type(api.UnitThreatSituation) ~= "function" then return nil, false end
+    local ok, status = pcall(api.UnitThreatSituation, "player")
+    if not ok or IsSecret(api, status) then return nil, false end
+    if status == nil then return nil, true end
+    if ValidStatus(api, status) then return status, true end
+    return nil, false
+end
+
+-- Use only current readable personal values, irrespective of optional
+-- tank-control ordering. An unidentified aggro state always wins.
+function addon.PersonalThreatSummary(states, overall, overallReadable, partial, settings)
+    local maximum, aggro, high, unknownHigh, low = nil, false, false, false, false
+    for _, mine in ipairs(states) do
+        if mine.isTanking == true then aggro = true end
+        if mine.status == 1 then
+            high = true
+            if mine.pullPercent == nil then unknownHigh = true end
+        end
+        if mine.status == 0 then low = true end
+        if mine.pullPercent ~= nil and (maximum == nil or mine.pullPercent > maximum) then
+            maximum = mine.pullPercent
+        end
+    end
+    local summary = {
+        maxPercent = maximum,
+        unidentifiedAggro = overall ~= nil and overall >= 2 and not aggro,
+        unidentifiedHigh = overall == 1 and not high and not aggro,
+        partial = partial or not overallReadable
+    }
+    if aggro or (overall ~= nil and overall >= 2) then
+        summary.display, summary.level, summary.barFraction = "AGGRO", "danger", 1
+    elseif (unknownHigh or summary.unidentifiedHigh)
+        and (maximum == nil or maximum < (settings.dangerAt or addon.DefaultDanger)) then
+        summary.display, summary.level = "HIGH", "warning"
+    elseif maximum ~= nil then
+        summary.display = string.format("%.0f%%", maximum)
+        summary.level = addon.WarningLevel({pullPercent = maximum}, settings)
+        summary.barFraction = math.min(1, maximum / 100)
+    elseif high or overall == 1 then
+        summary.display, summary.level = "HIGH", "warning"
+    elseif low or overall == 0 then
+        summary.display, summary.level = "LOW", "normal"
+    else
+        summary.display, summary.level = "—", "unavailable"
+    end
+    return summary
 end
 
 function addon.BuildOverview(api, settings, units, candidates, ambiguous, limited)
@@ -181,11 +233,14 @@ function addon.BuildOverview(api, settings, units, candidates, ambiguous, limite
         units = units or addon.CollectGroupUnits(api)
         candidates, ambiguous, limited = addon.DiscoverEnemies(api, units)
     end
-    local rows, partialCount = {}, 0
+    local rows, states, partialCount = {}, {}, 0
     for _, candidate in ipairs(candidates) do
         local queryToken = candidate.queryToken or candidate.token
         local mine = addon.ReadThreatState(api, "player", queryToken)
         local holder = ConfirmHolder(api, queryToken, mine)
+        -- Only positive native data can contribute to the personal summary.
+        -- Do not infer safety from absent tokens or missing values.
+        if mine.hasData then states[#states + 1] = mine end
         -- Do not list every idle creature in view. Include known targets,
         -- readable threat, confirmed holders, or readable combat state.
         if candidate.explicit or mine.hasData or holder
@@ -212,12 +267,14 @@ function addon.BuildOverview(api, settings, units, candidates, ambiguous, limite
         if left ~= right then return left > right end
         return a.key < b.key
     end)
-    local message = "No accessible engaged enemies. Enable enemy nameplates or select a target."
-    if partialCount > 0 or (ambiguous or 0) > 0 then message = "Enemy identity or threat unavailable. Try Single target." end
+    local overall, overallReadable = addon.ReadOverallThreat(api)
+    local partial = partialCount > 0 or (ambiguous or 0) > 0 or (limited or 0) > 0
+    local personal = addon.PersonalThreatSummary(states, overall, overallReadable, partial, settings)
+    local message = "No readable engaged enemies. Enemy nameplates may improve coverage."
     return {
         multi = true, rows = rows, total = #rows, partialCount = partialCount,
         ambiguous = ambiguous or 0, limited = limited or 0, message = message,
-        overviewRole = settings.overviewRole or addon.OverviewRole.Personal
+        personal = personal, overviewRole = settings.overviewRole or addon.OverviewRole.Personal
     }
 end
 

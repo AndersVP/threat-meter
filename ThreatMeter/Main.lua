@@ -5,6 +5,7 @@ local window, settings, activeMeter, targetBar, selectors
 local lastEnemyKey, lastSourceMode, lastView
 local inspected, clickRows, inspectionNotice = nil, {}, nil
 local elapsedSinceUpdate = 0
+local watchSnapshot, watchTime
 local api = {
     issecretvalue = issecretvalue,
     UnitExists = UnitExists,
@@ -21,6 +22,9 @@ local api = {
     GetNamePlates = C_NamePlate and C_NamePlate.GetNamePlates,
     GetNamePlateForUnit = C_NamePlate and C_NamePlate.GetNamePlateForUnit,
     GetTargetFrame = function() return _G.TargetFrame end,
+    GetPlayerFrame = function() return _G.PlayerFrame end,
+    GetPlayerName = function() return _G.PlayerName end,
+    GetTime = GetTime,
     InCombatLockdown = InCombatLockdown,
     UnitGroupRolesAssigned = UnitGroupRolesAssigned,
     GetPartyAssignment = GetPartyAssignment,
@@ -35,14 +39,34 @@ local function PrintMessage(message)
     print("|cff70d8cfThreat Meter:|r " .. message)
 end
 
+-- Share one bounded current-enemy scan between the meter and personal
+-- portrait. Never persist threat information or use aged data after churn.
+local function InvalidateWatch()
+    watchSnapshot, watchTime = nil, nil
+end
+
+local function ReadWatchSnapshot(units, candidates, ambiguous, limited)
+    local now = addon.SafeCall(api, "GetTime")
+    if watchSnapshot and addon.IsNumber(api, now) and watchTime
+        and now >= watchTime and now - watchTime < 0.5 then
+        return watchSnapshot
+    end
+    watchSnapshot = addon.BuildOverview(api, settings, units, candidates, ambiguous, limited)
+    watchTime = addon.IsNumber(api, now) and now or nil
+    return watchSnapshot
+end
+
 local function Refresh()
     if not window or not activeMeter or not window:IsVisible()
         or not addon.NativeMeterBodyVisible(activeMeter) then return end
     local snapshot
     if settings.viewMode == addon.View.Multi then
-        local units = addon.CollectGroupUnits(api)
-        local candidates, ambiguous, limited = addon.DiscoverEnemies(api, units)
-        local enemy = addon.FindInspectedEnemy(candidates, inspected)
+        local units, candidates, ambiguous, limited, enemy
+        if inspected then
+            units = addon.CollectGroupUnits(api)
+            candidates, ambiguous, limited = addon.DiscoverEnemies(api, units)
+            enemy = addon.FindInspectedEnemy(candidates, inspected)
+        end
         if inspected and not enemy then
             inspected = nil
             inspectionNotice = "Enemy no longer available."
@@ -54,7 +78,7 @@ local function Refresh()
             snapshot.enemyKey = enemy.key
             clickRows = {}
         else
-            snapshot = addon.BuildOverview(api, settings, units, candidates, ambiguous, limited)
+            snapshot = ReadWatchSnapshot(units, candidates, ambiguous, limited)
             snapshot.notice = inspectionNotice
             inspectionNotice = nil
             snapshot.enemyKey = "overview"
@@ -117,7 +141,7 @@ local function OpenNativeMeter(index, view)
     end
     local record = addon.GetNativeMeter(index)
     if not record or not addon.ObserveNativeMeter(record, LeaveNativeMeter, NativeLayoutChanged) then
-        PrintMessage("Native meter unavailable. Enable the built-in meter, then click Threat or Multi above it.")
+        PrintMessage("Native meter unavailable. Enable the built-in meter, then click Threat or Watch above it.")
         return false
     end
     LeaveNativeMeter()
@@ -214,12 +238,23 @@ local function HandleCommand(message)
         SetView(addon.View.Single)
         pcall(addon.RefreshSettings, Settings)
         PrintMessage("Tracking: " .. addon.SourceNames[settings.sourceMode] .. ".")
-    elseif command == "single" or command == "multi" then
-        SetView(command == "multi" and addon.View.Multi or addon.View.Single)
+    elseif command == "single" or command == "multi" or command == "watch" then
+        if command == "watch" then
+            settings.overviewRole = addon.OverviewRole.Personal
+            InvalidateWatch()
+        end
+        SetView(command == "single" and addon.View.Single or addon.View.Multi)
     elseif command == "personal" or command == "control" then
         settings.overviewRole = command == "control" and addon.OverviewRole.Tank or addon.OverviewRole.Personal
+        InvalidateWatch()
         SetView(addon.View.Multi)
         pcall(addon.RefreshSettings, Settings)
+    elseif command == "playerframe" then
+        settings.playerFrameThreat = not settings.playerFrameThreat
+        InvalidateWatch()
+        if targetBar then targetBar:Sync(true) end
+        pcall(addon.RefreshSettings, Settings)
+        PrintMessage("Personal threat bar: " .. (settings.playerFrameThreat and "on" or "off") .. ".")
     elseif command == "targetframe" then
         settings.targetFrameThreat = not settings.targetFrameThreat
         if targetBar then targetBar:Sync(true) end
@@ -239,6 +274,7 @@ local function HandleCommand(message)
     elseif command:match("^warning%s+%d+$") or command:match("^danger%s+%d+$") then
         local kind, number = command:match("^(%a+)%s+(%d+)$")
         addon.SetThreshold(settings, kind == "warning" and "warningAt" or "dangerAt", tonumber(number))
+        InvalidateWatch()
         if targetBar then targetBar:Sync(true) end
         ApplyVisibility()
         pcall(addon.RefreshSettings, Settings)
@@ -256,14 +292,15 @@ local function HandleCommand(message)
         PrintMessage("Enabled: " .. (settings.enabled and "yes" or "no")
             .. "; combat only: " .. (settings.combatOnly and "yes" or "no")
             .. "; native window: " .. (activeMeter and tostring(activeMeter.index) or "none")
-            .. "; view: " .. (settings.viewMode == addon.View.Multi and "multiple" or "single")
+            .. "; view: " .. (settings.viewMode == addon.View.Multi and "watch" or "single")
             .. "; tracking: " .. addon.SourceNames[settings.sourceMode]
             .. "; target bar: " .. (settings.targetThreatBar and "on" or "off")
             .. "; target frame: " .. (settings.targetFrameThreat and "on" or "off")
+            .. "; personal bar: " .. (settings.playerFrameThreat and "on" or "off")
             .. "; pets: " .. (settings.showPets and "shown" or "hidden")
             .. "; warning/danger: " .. settings.warningAt .. "%/" .. settings.dangerAt .. "%.")
     else
-        PrintMessage("Commands: /threatmeter show | hide | toggle | options | status | target | focus | tank | single | multi | personal | control | bar | targetframe | pets | warning <percent> | danger <percent>")
+        PrintMessage("Commands: /threatmeter show | hide | toggle | options | status | target | focus | tank | single | watch | personal | control | bar | targetframe | playerframe | pets | warning <percent> | danger <percent>")
     end
 end
 
@@ -291,11 +328,12 @@ frame:SetScript("OnEvent", function(self, event, loadedAddonName)
             if elapsedSinceUpdate >= 0.5 then Refresh() end
         end)
         -- Own bar controller is independent of native window visibility.
-        local ok, controller = pcall(addon.CreateTargetBar, api, settings, frame)
+        local ok, controller = pcall(addon.CreateTargetBar, api, settings, frame, ReadWatchSnapshot)
         if ok then targetBar = controller end
         SLASH_CWTHREATMETER1 = "/threatmeter"
         SlashCmdList.CWTHREATMETER = HandleCommand
         local success, registered = pcall(addon.RegisterSettings, Settings, settings, function()
+            InvalidateWatch()
             if not settings.enabled then LeaveNativeMeter() end
             if targetBar then targetBar:Sync(true) end
             ApplyVisibility()
@@ -311,6 +349,11 @@ frame:SetScript("OnEvent", function(self, event, loadedAddonName)
         RefreshSelectors()
         if targetBar then targetBar:Sync(false) end
     elseif window then
+        if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_REGEN_DISABLED"
+            or event == "PLAYER_REGEN_ENABLED" or event == "PLAYER_TARGET_CHANGED"
+            or event == "PLAYER_FOCUS_CHANGED" or event == "GROUP_ROSTER_UPDATE"
+            or event == "NAME_PLATE_UNIT_ADDED" or event == "NAME_PLATE_UNIT_REMOVED"
+            or event == "RAID_TARGET_UPDATE" then InvalidateWatch() end
         -- Run before the multi-view coalescing paths can return early.
         if targetBar then
             if event == "NAME_PLATE_UNIT_ADDED" or event == "NAME_PLATE_UNIT_REMOVED" then

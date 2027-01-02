@@ -94,5 +94,12 @@ Version: 0.3.3-dev
 - [x] Mock tests cover equal/different UI scales, no geometry reads in combat, secret geometry retention and fallback when health container is absent. Three suites pass; no changes to native UI or threat logic.
 - [ ] Owner retest: left/right edges and vertical gap on the default target display, at changed UI scale and with nameplates off. Verify previous menu and ten-row acceptance gates before stable release.
 
+## M4.7 — v0.3.5-dev healer/DPS Threat Watch
+- [x] Rename Multi to Threat Watch; keep the two-button in-place native-meter workflow, compact rows, markers and inspection. Personal risk order and green/orange/red fills, no holder column in personal view; keep optional existing tank priority.
+- [x] Guard and include the native overall player threat status without an enemy. State-only unconfirmed-source warnings never produce a fabricated enemy or percentage.
+- [x] Optional personal bar above own PlayerFrame, independent of selected target and native meter selection, matching native scale/health width; enabled by default with setting/slash toggle. Shared half-second Watch scan with invalidation; no target-changing action.
+- [x] All three mocked suites pass: friendly target and nameplates off, no accessible enemies but global AGGRO/HIGH, secret/no-data fallback, measured maximum, exact guarded anchor, shared query, hidden/disabled and combat lifecycle, native title/restoration, 10-row scrolling and prior regressions.
+- [ ] Live test as healer in a multi-enemy dungeon pull: friendly tank selected, then no target and enemy nameplates disabled. Verify percentages and state-only alerts against actual threat changes, unknown-source warning, own portrait alignment and disappearance after combat. Confirm no Blizzard menu taint and prior acceptance gates before stable release.
+
 ## M5 — release readiness
 No more planned feature integrations. Verify and polish the live client, choose license and obtain owner approval before merging/publishing a stable release.
